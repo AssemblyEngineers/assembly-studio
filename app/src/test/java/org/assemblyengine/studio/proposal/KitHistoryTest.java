@@ -20,6 +20,7 @@ import java.util.Optional;
 import java.util.Random;
 import java.util.Set;
 import java.util.TreeMap;
+import org.assemblyengine.studio.artifacts.SiteWriteLock;
 import org.assemblyengine.studio.checkpoint.LeftAlone;
 import org.assemblyengine.studio.contracts.DurableFiles;
 import org.junit.jupiter.api.Test;
@@ -402,7 +403,10 @@ class KitHistoryTest {
             @Override
             public FileVisitResult visitFile(Path file, BasicFileAttributes attributes)
                 throws IOException {
-              if (attributes.isRegularFile()) found.add(Files.readString(file));
+              // Studio leaves the file it locks for a write in the site, always empty.
+              if (root.relativize(file).equals(SiteWriteLock.LOCK))
+                assertEquals(0, attributes.size(), "the write lock holds no text");
+              else if (attributes.isRegularFile()) found.add(Files.readString(file));
               return FileVisitResult.CONTINUE;
             }
           });

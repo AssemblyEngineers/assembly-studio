@@ -91,6 +91,8 @@ class KitTextEngineTest {
       }
       """;
 
+  private static final String NO_LIBRARIES = "{\"components\":{},\"libraries\":{}}\n";
+
   @TempDir Path temporary;
 
   private LanguageServer worldServer;
@@ -338,9 +340,8 @@ class KitTextEngineTest {
     // The broken word is what the engine is to report.
     var library =
         library(root, Map.of("data/kits/deck.aekit", LIBRARY_KIT.replace("t = top", "t = edge")));
-    var file = root.relativize(library.folder().resolve("data/kits/deck.aekit"));
-    Files.writeString(root.resolve("ae.lock"), library.lock());
-    try (var kit = openLegacy(root, file)) {
+    var file = library.inWorld("data/kits/deck.aekit");
+    try (var kit = open(root, file, library.lock())) {
       EngineWaits.await(
           kit.server(),
           () ->
@@ -371,21 +372,58 @@ class KitTextEngineTest {
   @ParameterizedTest
   @ValueSource(strings = {"data/stores/fixture/a.aekit", "data/solved/a.aekit"})
   void aKitTheEngineRefusesDoesNotHoldTheCheckBack(String path) throws Exception {
-    var file = Path.of(path);
     var root = design();
-    write(root.resolve(file), LIBRARY_KIT);
-    try (var kit = openLegacy(root, file)) {
-      assertFalse(onEdt(kit.editor().panel()::currentIsDesignFile));
-      assertEquals(Map.of(), kit.server().fileVersions());
-      // The engine refuses the whole site over a stray file among the solved ones.
+    convert(root, NO_LIBRARIES);
+    var stray = Path.of("bay").resolve(path);
+    // The conversion refuses a site that holds one among its solved files.
+    write(root.resolve(stray), LIBRARY_KIT);
+    try (var kit = openWorld(root, Path.of("bay/floor.ae"))) {
+      var server = kit.server();
+      var panel = kit.editor().panel();
+      onEdt(() -> {
+        panel.open(stray);
+        return null;
+      });
+      SwingTestSignals.awaitState(() -> !panel.isBusy(), "the stray kit to be refused");
+      assertFalse(server.fileVersions().containsKey(stray.toString().replace('\\', '/')));
+      // The engine refuses the whole assembly over a stray file among the solved ones.
       if (path.startsWith("data/stores/"))
-        EngineWaits.await(kit.server(), () -> kit.server().designCurrent(), "a finished check");
+        EngineWaits.await(server, () -> server.designCurrent(), "a finished check");
     }
   }
 
   @ParameterizedTest
   @ValueSource(strings = {"data/kits/deck.aekit", "deck.ae"})
-  void aLibrarysFileLeavesTheServerWithItsLibraryAndComesBack(String inside) throws Exception {
+  void aWorldLibrarysFileClosesWithItsLibraryAndOpensAgain(String inside) throws Exception {
+    var root = design();
+    var library = library(root, Map.of("data/kits/deck.aekit", LIBRARY_KIT, "deck.ae", "# deck\n"));
+    var file = library.inWorld(inside);
+    var lock = root.resolve("world.lock");
+    try (var kit = open(root, file, library.lock())) {
+      var server = kit.server();
+      var panel = kit.editor().panel();
+      EngineWaits.await(
+          server, () -> server.fileVersions().size() == 1 && server.designCurrent(), "the check");
+      assertEquals(List.of(), server.diagnostics(), "the library loads");
+
+      relock(server, panel, lock, NO_LIBRARIES);
+      long connection = server.connectionGeneration();
+      server.restart();
+      EngineWaits.awaitReplacement(server, connection);
+      EngineWaits.await(server, () -> server.designCurrent(), "a check without the library");
+      assertFalse(onEdt(() -> panel.hasTab(file)));
+
+      relock(server, panel, lock, library.lock());
+      reopen(kit, file);
+    }
+  }
+
+  /// The same change in a folder with a site.ae, which Studio still opens with an older Engine. Its
+  /// tab stays open there, as plain text while the library is gone.
+  @ParameterizedTest
+  @ValueSource(strings = {"data/kits/deck.aekit", "deck.ae"})
+  void anOldSitesLibraryFileLeavesTheServerWithItsLibraryAndComesBack(String inside)
+      throws Exception {
     var root = design();
     var files = new HashMap<>(Map.of("data/kits/deck.aekit", LIBRARY_KIT));
     files.put("deck.ae", "# deck\n");
@@ -401,7 +439,7 @@ class KitTextEngineTest {
           server, () -> server.fileVersions().size() == 1 && server.designCurrent(), "the check");
       assertEquals(List.of(), server.diagnostics(), "the library loads");
 
-      relock(server, panel, lock, "{\"components\":{},\"libraries\":{}}\n");
+      relock(server, panel, lock, NO_LIBRARIES);
       long connection = server.connectionGeneration();
       server.restart();
       EngineWaits.awaitReplacement(server, connection);
@@ -428,10 +466,11 @@ class KitTextEngineTest {
       throws Exception {
     var root = design();
     var library = library(root, Map.of("data/kits/deck.aekit", LIBRARY_KIT));
-    var file = root.relativize(library.folder().resolve("data/kits/deck.aekit"));
-    var lock = root.resolve("ae.lock");
+    var file = library.inWorld("data/kits/deck.aekit");
+    var lock = root.resolve("world.lock");
+    convert(root, library.lock());
     Files.writeString(lock, refused.formatted(library.digest()));
-    try (var kit = openLegacy(root, file)) {
+    try (var kit = openWorld(root, file)) {
       var server = kit.server();
       EngineWaits.await(
           server,
@@ -444,13 +483,32 @@ class KitTextEngineTest {
       EngineWaits.await(
           server,
           () -> server.designCurrent() && server.diagnostics().isEmpty(),
-          "a check of the site with the library's kit");
+          "a check of the world with the library's kit");
       assertTrue(server.fileVersions().containsKey(file.toString().replace('\\', '/')));
     }
   }
 
+  private static void reopen(Open kit, Path file) throws Exception {
+    var panel = kit.editor().panel();
+    onEdt(() -> {
+      panel.open(file);
+      return null;
+    });
+    EngineWaits.await(
+        kit.server(),
+        () -> kit.server().fileVersions().containsKey(file.toString().replace('\\', '/')),
+        "the document again");
+    assertEquals(file, onEdt(panel::currentFile));
+    assertTrue(onEdt(panel::currentIsDesignFile));
+  }
+
   /// A library in the site's store, in the folder named for what it holds.
   record Library(Path folder, String digest) {
+    /// Where a file of the library is once its site has become a world.
+    Path inWorld(String inside) {
+      return Path.of(".ae-world/libraries", digest).resolve(inside);
+    }
+
     String lock() {
       return "{\"components\":{},\"libraries\":{\"fixture.halls\":\"sha256:" + digest + "\"}}\n";
     }
@@ -482,7 +540,7 @@ class KitTextEngineTest {
   private static void relock(LanguageServer server, EditorPanel panel, Path lock, String text)
       throws Exception {
     Files.writeString(lock, text);
-    server.filesWritten(List.of(Path.of("ae.lock")));
+    server.filesWritten(List.of(lock.getFileName()));
     // The window does this when the site's files change.
     onEdt(() -> {
       panel.followDisk();
@@ -526,20 +584,35 @@ class KitTextEngineTest {
   }
 
   private Open open(Path root, Path file) throws Exception {
-    var ae = TestEngine.runtime().resolve("ae");
-    assumeTrue(Files.isExecutable(ae), "pinned runtime not present at " + ae);
-    Files.writeString(root.resolve("ae.lock"), "{\"components\":{},\"libraries\":{}}\n");
-    WorldServeFixture.convert(ae, root);
-    var site = DemoSite.openWorld(WorldServeFixture.scope(ae, root).inspection());
-    return open(site, file, WorldServeFixture.connect(ae, root));
+    return open(root, file, NO_LIBRARIES);
   }
 
-  // The original editor could open locks, stored library sources and files in solved and
-  // stores. Those paths are outside a world's editor scope. These legacy controls require an
-  // Engine that still serves a site.ae root. The format 2 Engine refuses such a root.
-  private Open openLegacy(Path root, Path file) throws Exception {
+  private Open open(Path root, Path file, String lock) throws Exception {
+    convert(root, lock);
+    return openWorld(root, file);
+  }
+
+  private static void convert(Path root, String lock) throws Exception {
+    Files.writeString(root.resolve("ae.lock"), lock);
+    WorldServeFixture.convert(pinnedEngine(), root);
+  }
+
+  private static Open openWorld(Path root, Path file) throws Exception {
+    var ae = pinnedEngine();
+    var world = DemoSite.openWorld(WorldServeFixture.scope(ae, root).inspection());
+    return open(world, file, WorldServeFixture.connect(ae, root));
+  }
+
+  private static Path pinnedEngine() {
     var ae = TestEngine.runtime().resolve("ae");
     assumeTrue(Files.isExecutable(ae), "pinned runtime not present at " + ae);
+    return ae;
+  }
+
+  // Runs on the last Engine that serves a site.ae root. The pinned Engine refuses such a root.
+  private Open openLegacy(Path root, Path file) throws Exception {
+    var ae = TestEngine.oldSiteRuntime().resolve("ae");
+    assumeTrue(Files.isExecutable(ae), "run :app:installOldSiteEngine, no Engine at " + ae);
     return open(
         DemoSite.openLocal(root),
         file,

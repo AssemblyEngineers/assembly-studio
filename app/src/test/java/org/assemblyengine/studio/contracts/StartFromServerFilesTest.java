@@ -88,12 +88,14 @@ class StartFromServerFilesTest {
     assertTrue(text.contains("max = [31, 319, 127]"), text);
   }
 
-  /// A runtime that was reviewed, when this machine has it. The test is skipped without it.
-  private static final Path REAL_AE = TestEngine.runtime().resolve("ae");
+  /// The last Engine that reads a `site.ae`, when this machine has it. NewWorldTest holds the files
+  /// of a world to the pinned Engine's formatter.
+  private static final Path REAL_AE = TestEngine.oldSiteRuntime().resolve("ae");
 
   @Test
   void theEnginesOwnFormatterAcceptsBothSiteFilesAndLeavesThemAsTheyAre() throws Exception {
-    assumeTrue(Files.isExecutable(REAL_AE), "no Engine runtime at " + REAL_AE);
+    assumeTrue(
+        Files.isExecutable(REAL_AE), "run :app:installOldSiteEngine, no Engine at " + REAL_AE);
     var texts =
         List.of(
             SiteFile.starter("harbor"),

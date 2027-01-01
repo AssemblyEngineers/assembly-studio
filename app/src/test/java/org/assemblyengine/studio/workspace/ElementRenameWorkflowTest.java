@@ -50,7 +50,11 @@ class ElementRenameWorkflowTest {
 
   @BeforeEach
   void openSite() throws Exception {
-    var fixture = EarthworksSite.copyTo(temp.resolve("site"), EarthworksSite.Contents.UNSOLVED);
+    // Studio refuses to rename an element in a world so far, so these cases need a site.ae folder
+    // and the last Engine that serves one. They move to a world when renaming works there.
+    var fixture =
+        EarthworksSite.copyTo(temp.resolve("site"), EarthworksSite.Contents.UNSOLVED)
+            .withOldSiteEngine();
     design = fixture.site().resolve(DESIGN);
     var preferences = fixture.preferences(temp.resolve("state"));
     var site = DemoSite.openLocal(fixture.site());

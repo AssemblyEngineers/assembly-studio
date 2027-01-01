@@ -12,11 +12,13 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.TestEngine;
+import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.documents.StudioDocument.SaveResult;
 import org.assemblyengine.studio.lsp.EngineWaits;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.LiveLanguageServer;
 import org.assemblyengine.studio.lsp.SiteWatchTestSupport;
+import org.assemblyengine.studio.lsp.WorldServeFixture;
 import org.assemblyengine.studio.workspace.editor.SessionOperations;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -54,13 +56,52 @@ class SavedTextTabReachesEngineTest {
     assertEquals(1, told.saved());
   }
 
+  @Test
+  void theEngineChecksAWorldAgainAfterItsDesignFileIsMendedInItsTab() throws Exception {
+    var ae = TestEngine.runtime().resolve("ae");
+    assumeTrue(Files.isExecutable(ae), "run :app:installEngine, no Engine at " + ae);
+    var root = site();
+    Files.writeString(root.resolve("ae.lock"), "{\"components\":{},\"libraries\":{}}\n");
+    WorldServeFixture.convert(ae, root);
+    var file = Path.of("bay/floor.ae");
+    var broken =
+        """
+        cells floor {
+          box = { min = [0, 0, 0] max = [15, 0, 15] }
+          block =
+        }
+        """;
+    var mended = broken.replace("block =", "block = \"minecraft:stone\"");
+    Files.writeString(root.resolve(file), broken);
+    var world = DemoSite.openWorld(WorldServeFixture.scope(ae, root).inspection());
+    try (var server = WorldServeFixture.connect(ae, root)) {
+      EngineWaits.await(server, () -> found(server, file), "the broken file's finding");
+      var editor = StandaloneEditorFixture.open(world, file, new SessionOperations(), server);
+      try {
+        replaceAndSave(editor, mended);
+        assertEquals(mended, Files.readString(root.resolve(file)));
+      } finally {
+        // Without its tab the engine has only the saved file to read.
+        editor.close();
+      }
+      EngineWaits.await(
+          server,
+          () ->
+              server.diagnostics().isEmpty()
+                  && server.designCurrent()
+                  && server.state() == LanguageServer.State.READY,
+          "the finding to clear and checks to resume");
+    }
+  }
+
   // The lock stands for the files the engine reads and Studio opens as text. A broken one is a
-  // finding only the engine can withdraw. This is a legacy control: world.lock is outside the
-  // world editor's document scope, and the format 2 Engine refuses to serve a legacy site.
+  // finding only the engine can withdraw. This one is for a folder with a site.ae, which Studio
+  // still opens with an older Engine: a world's editor does not open world.lock, and
+  // KitTextEngineTest mends that one from outside.
   @Test
   void theEngineChecksAgainAfterTheLockIsMendedInItsTab() throws Exception {
-    var ae = TestEngine.runtime().resolve("ae");
-    assumeTrue(Files.isExecutable(ae), "pinned runtime not present at " + ae);
+    var ae = TestEngine.oldSiteRuntime().resolve("ae");
+    assumeTrue(Files.isExecutable(ae), "run :app:installOldSiteEngine, no Engine at " + ae);
     var root = site();
     var lock = Files.writeString(root.resolve("ae.lock"), "{");
     try (var server = new LiveLanguageServer(List.of(ae.toString(), "serve"), root)) {
@@ -125,8 +166,13 @@ class SavedTextTabReachesEngineTest {
     assertEquals(SaveResult.SAVED, done.get(10, TimeUnit.SECONDS));
   }
 
-  private static boolean found(LiveLanguageServer server, String code) {
+  private static boolean found(LanguageServer server, String code) {
     return server.diagnostics().stream().anyMatch(finding -> code.equals(finding.code()));
+  }
+
+  private static boolean found(LanguageServer server, Path file) {
+    return server.diagnostics().stream()
+        .anyMatch(finding -> file.toString().equals(finding.file()));
   }
 
   private Path site() throws Exception {

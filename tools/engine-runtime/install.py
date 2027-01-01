@@ -24,11 +24,17 @@ class InstallError(Exception):
     """A failure the user can act on, said in one line."""
 
 
-def pinned():
+# Studio's own Engine, and the last release that still serves a site.ae folder. Only tests use the
+# second. It never goes in Studio's runtimes folder, where discovery would take it for the newest.
+PIN = "runtime-revision"
+OLD_SITE_PIN = "old-site-revision"
+
+
+def pinned(pin=PIN):
     """The source pin moves independently of a platform-specific candidate build."""
-    revision = (build.HERE / "runtime-revision").read_text().strip()
+    revision = (build.HERE / pin).read_text().strip()
     if not re.fullmatch("[0-9a-f]{40}", revision):
-        raise InstallError("Expected a full Engine commit in runtime-revision.")
+        raise InstallError(f"Expected a full Engine commit in {pin}.")
     profile = json.loads((build.HERE / build.PINNED_PROFILE).read_text())
     return revision, profile.get("modules", build.DEFAULT_MODULES)
 
@@ -284,8 +290,10 @@ def main(argv=None):
     parser.add_argument("--java-home", default="", help="a JDK of the pinned feature release; empty if none was found")
     parser.add_argument("--work", type=Path, required=True,
                         help="folder that holds one build folder per run, with its log")
+    parser.add_argument("--pin", choices=(PIN, OLD_SITE_PIN), default=PIN,
+                        help="the file that names the revision (default: %(default)s)")
     args = parser.parse_args(argv)
-    revision, modules = pinned()
+    revision, modules = pinned(args.pin)
     try:
         install(args.runtimes, args.engine_repo, args.java_home or None, args.work, revision,
                 modules)

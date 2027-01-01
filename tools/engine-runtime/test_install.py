@@ -430,6 +430,13 @@ class InstallTest(unittest.TestCase):
         self.assertEqual(modules, json.loads(profile.read_text())["modules"])
         self.assertIn("cli", modules)
 
+    def test_the_engine_for_old_sites_has_a_pin_of_its_own(self):
+        revision, modules = install.pinned(install.OLD_SITE_PIN)
+        current, current_modules = install.pinned()
+        self.assertRegex(revision, r"^[0-9a-f]{40}$")
+        self.assertNotEqual(revision, current)
+        self.assertEqual(modules, current_modules)
+
 
 @unittest.skipUnless(os.environ.get("STUDIO_INSTALL_ENGINE_REAL") == "1",
                      "builds the real Engine; set STUDIO_INSTALL_ENGINE_REAL=1")

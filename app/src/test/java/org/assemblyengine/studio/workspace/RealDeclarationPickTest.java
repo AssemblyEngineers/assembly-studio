@@ -234,7 +234,8 @@ class RealDeclarationPickTest {
     assumeTrue(Files.isExecutable(engine), "pinned Engine runtime is required");
     var root = materializeYard();
     WorldServeFixture.convert(engine, root);
-    var site = DemoSite.openWorld(WorldServeFixture.scope(engine, root).inspection());
+    var world = WorldServeFixture.scope(engine, root).inspection();
+    var site = DemoSite.openWorld(world);
     var view = openWorkspace(site, engine);
     try {
       WorkspaceTestSupport.awaitLoaded(view);
@@ -251,7 +252,7 @@ class RealDeclarationPickTest {
       ReviewScreenshotTest.shootEveryTheme("annotation-outline-fallback", view, WINDOW);
       SwingUtilities.invokeAndWait(
           () -> checkCoordinateFallbackAndReturnToScene(view, pane, draft));
-      assertTrue(Annotations.read(root).isEmpty());
+      assertTrue(new Annotations(root, world.format()).read().isEmpty());
     } finally {
       SwingUtilities.invokeAndWait(view::dispose);
     }

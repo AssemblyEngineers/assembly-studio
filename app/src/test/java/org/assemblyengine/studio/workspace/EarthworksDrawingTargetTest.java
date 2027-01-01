@@ -50,7 +50,7 @@ class EarthworksDrawingTargetTest {
         String text = view.editorPanel().currentText();
         assertTrue(text.contains("landform landform_1 {"), text);
         assertTrue(text.contains(original.substring(original.indexOf("landform berm"))), text);
-        assertEquals("landform_1", view.selectedElementForTest());
+        assertEquals("bay.landform_1", view.selectedElementForTest());
         assertNull(view.toolsForTest().session().notice());
       });
       assertEquals(

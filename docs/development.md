@@ -109,6 +109,12 @@ For live Engine tests, install the pinned runtime with `./gradlew :app:installEn
 the directory under `~/.config/assembly-studio/runtimes/` that
 `tools/engine-runtime/runtime-revision` names, which is where the tests look for it.
 
+Studio still opens a `site.ae` folder with an Engine that reads one, and the pinned Engine no longer
+does. The tests of such a folder run on the last release that does, named in
+`tools/engine-runtime/old-site-revision`. Install it with `./gradlew :app:installOldSiteEngine`. It
+goes in `~/.config/assembly-studio/test-runtimes/`, apart from the engines that Studio offers.
+`AE_OLD_SITE_TEST_RUNTIME` names another copy. Those tests are skipped without it.
+
 ### Fixture sites
 
 Some tests run against a site that a sibling extension checkout generates. Each test copies the
