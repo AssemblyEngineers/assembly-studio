@@ -256,6 +256,8 @@ public final class MutationRuns {
       } catch (MutationReview.ReviewException e) {
         execution = Execution.refused(e.reason());
       } catch (Throwable e) {
+        // The refusal shown to the user does not say what failed.
+        LOG.error("A world command could not be started", TraceOnly.of(e));
         execution = Execution.refused(MutationReview.Failure.UNAVAILABLE);
       } finally {
         if (pending) ownership.end();

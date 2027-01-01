@@ -219,6 +219,7 @@ class MutationRunsTest {
         new SiteCommandOwnership(path -> {
           throw new java.io.IOException("unavailable");
         });
+    var log = new CapturedLog();
     var runs =
         new MutationRuns(
             owner,
@@ -240,6 +241,11 @@ class MutationRunsTest {
     assertEquals(MutationReview.Failure.UNAVAILABLE, observation.reviewFailure());
     assertEquals(0, inspections.get());
     assertFalse(runs.active());
+    log.await("A world command could not be started");
+    var entry = log.from(MutationRuns.class).getFirst();
+    assertTrue(entry.contains(" ERROR "), entry);
+    assertTrue(entry.contains("IOException"), entry);
+    assertFalse(entry.contains("unavailable"), entry);
   }
 
   /// A rollback lists each cell it left, so its report grows with the change.
