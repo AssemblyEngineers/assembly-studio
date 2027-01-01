@@ -23,8 +23,6 @@ import org.junit.jupiter.api.io.TempDir;
 /// would refuse it shows on the command, not only as a drawing error after it runs.
 @Timeout(60)
 class ShapeToolAvailabilityTest {
-  private static final String COMPONENT = "fixture.shapes";
-  private static final String ACTION = ModuleContext.actionId(COMPONENT, "pad");
 
   private static final Duration WAIT = Duration.ofSeconds(20);
 
@@ -34,52 +32,74 @@ class ShapeToolAvailabilityTest {
   void theToolSaysWhyTheWindowWouldRefuseItBeforeItRuns() throws Exception {
     var engine = TestEngine.runtime().resolve("ae");
     assumeTrue(Files.isExecutable(engine));
-    var opened = ExtensionUiFixture.open(temporary, Theme.DARK, null, engine);
+    var opened = ExtensionUiFixture.openWorld(temporary, Theme.DARK, engine);
     var view = opened.view();
     var language = opened.site().lsp();
     WorkspaceTestSupport.awaitLoaded(view);
     ExtensionUiFixture.edt(() -> {
-      view.editorPanel().open(Path.of("piece.ae"));
+      view.editorPanel().open(Path.of("bay/piece.ae"));
       return null;
     });
     EngineWaits.await(
         language,
-        () -> language.elements().stream().anyMatch(each -> each.name().equals("sample")),
+        () -> language.elements().stream().anyMatch(each -> each.name().equals("bay.sample")),
         WAIT,
         () -> "The engine did not publish sample");
     var element =
         language.elements().stream()
-            .filter(each -> each.name().equals("sample"))
+            .filter(each -> each.name().equals("bay.sample"))
             .findFirst()
             .orElseThrow();
-    var extra = ExtensionUiFixture.edt(() -> ExtensionUiFixture.extra(opened, COMPONENT));
+    assertTrue(
+        WorkspaceStateTestSupport.await(
+            view,
+            WAIT,
+            () ->
+                ExtensionUiFixture.edt(() -> {
+                  var editor = view.editorPanel();
+                  return Path.of("bay/piece.ae").equals(editor.currentFile())
+                      && !editor.isBusy()
+                      && !editor.opening();
+                })),
+        "the design file opens before the selection");
+    var module = ExtensionUiFixture.edt(() -> view.extensionSession().loadedModules().getFirst());
+    var action = ModuleContext.actionId(module.name(), "pad");
     try {
       var loading =
           ExtensionUiFixture.edt(() -> {
-            extra.shapeTool(
-                new Contributions.ShapeTool(
-                    "pad",
-                    "Pad",
-                    "Draw a pad footprint.",
-                    "area",
-                    Set.of(element.kind()),
-                    "no_such_member"));
-            view.reveal(element.name());
-            return view.unavailableReason(ACTION);
+            module
+                .context()
+                .shapeTool(
+                    new Contributions.ShapeTool(
+                        "pad",
+                        "Pad",
+                        "Draw a pad footprint.",
+                        "area",
+                        Set.of(element.kind()),
+                        "no_such_member"));
+            view.selectElementForTest(element.name());
+            return view.unavailableReason(action);
           });
       // The window can't draw for an element whose members it hasn't read, so the tool isn't
       // offered in the turn that selects it.
       assertNotNull(loading, "the tool is held back while the selection loads");
       assertTrue(
           WorkspaceStateTestSupport.await(
-              view, WAIT, () -> !ExtensionUiFixture.edt(view.extensionHost()::solveElementLoading)),
+              view,
+              WAIT,
+              () ->
+                  ExtensionUiFixture.edt(() -> {
+                    var members = view.elementInspector().currentMembers();
+                    return members != null
+                        && element.name().equals(members.members().element().name())
+                        && !view.extensionHost().solveElementLoading();
+                  })),
           "the selected element's members load");
       assertEquals(
           "Select a list of shapes or a shape you haven’t drawn yet.",
-          ExtensionUiFixture.edt(() -> view.unavailableReason(ACTION)));
+          ExtensionUiFixture.edt(() -> view.unavailableReason(action)));
     } finally {
       ExtensionUiFixture.edt(() -> {
-        extra.close();
         view.dispose();
         return null;
       });
