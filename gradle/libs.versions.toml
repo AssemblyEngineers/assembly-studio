@@ -12,6 +12,7 @@ errorprone = "2.50.0"
 errorpronePlugin = "5.1.1"
 nullaway = "0.14.2"
 jspecify = "1.0.1"
+slf4j = "2.0.20"
 
 [libraries]
 flatlaf-core = { module = "com.formdev:flatlaf", version.ref = "flatlaf" }
@@ -31,6 +32,7 @@ junit-jupiter = { module = "org.junit.jupiter:junit-jupiter" }
 junit-launcher = { module = "org.junit.platform:junit-platform-launcher" }
 errorprone-core = { module = "com.google.errorprone:error_prone_core", version.ref = "errorprone" }
 nullaway = { module = "com.uber.nullaway:nullaway", version.ref = "nullaway" }
+slf4j-api = { module = "org.slf4j:slf4j-api", version.ref = "slf4j" }
 jspecify = { module = "org.jspecify:jspecify", version.ref = "jspecify" }
 
 [plugins]

@@ -8,6 +8,7 @@ import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.actions.MenuBars;
 import org.assemblyengine.studio.actions.ReduceMotion;
 import org.assemblyengine.studio.diagnostics.StudioDiagnostics;
+import org.assemblyengine.studio.diagnostics.StudioLog;
 import org.assemblyengine.studio.lifecycle.CaretBlink;
 import org.assemblyengine.studio.lifecycle.ChildProcesses;
 import org.assemblyengine.studio.settings.StudioPreferences;
@@ -37,6 +38,7 @@ public final class StudioMain {
   ///
   /// @param args the command-line options described on this class
   public static void main(String[] args) {
+    StudioLog.start();
     Launch launch;
     try {
       launch = parse(args);

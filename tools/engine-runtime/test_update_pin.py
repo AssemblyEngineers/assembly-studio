@@ -6,6 +6,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import build
+import logging_copy
 import update_pin
 
 
@@ -22,7 +23,12 @@ class PinUpdateTest(unittest.TestCase):
         schema = b'{"type":"object"}\n'
         self.upstream_schema = self.write(self.repo / "contracts/schemas/example.schema.json", schema)
         self.schema = self.write(self.studio / update_pin.SCHEMAS / self.upstream_schema.name, schema)
-        self.git("add", "contracts")
+        module = self.repo / logging_copy.MODULE
+        self.upstream_writer = self.write(
+            module / "java/org/assemblyengine/logging/Writer.java", b"class Writer {}\n")
+        self.write(module / "java/module-info.java", b"module logging {}\n")
+        self.write(module / "resources/META-INF/services" / logging_copy.SERVICE.name, b"Writer\n")
+        self.git("add", ".")
         self.git("-c", "user.name=Studio", "-c", "user.email=studio@example.invalid",
                  "commit", "-qm", "Add schema")
         self.revision = self.git("rev-parse", "HEAD").strip()
@@ -61,6 +67,7 @@ class PinUpdateTest(unittest.TestCase):
         self.write_json(update_pin.FIXTURE_PIN, self.fixture)
         self.write_json(self.profile_path, self.profile, sort_keys=True)
         self.work = root / "work"
+        self.copy = {logging_copy.JAVA / "Writer.java", logging_copy.SERVICE, logging_copy.DIGESTS}
 
     def git(self, *args):
         return subprocess.run(
@@ -78,6 +85,16 @@ class PinUpdateTest(unittest.TestCase):
     def prepare_candidate(self):
         return update_pin.prepare_patch(self.studio, self.repo, self.revision, self.runtime, self.work)
 
+    def commit(self):
+        self.git("add", "-A")
+        self.git("-c", "user.name=Studio", "-c", "user.email=studio@example.invalid",
+                 "commit", "-qm", "Change the engine")
+        return self.git("rev-parse", "HEAD").strip()
+
+    def apply(self, revision):
+        diff = update_pin.prepare_patch(self.studio, self.repo, revision)
+        subprocess.run(["git", "apply"], cwd=self.studio, input=diff, text=True, check=True)
+
     def changed_paths(self, diff):
         return {line[6:] for line in diff.splitlines() if line.startswith("+++ b/")}
 
@@ -87,8 +104,63 @@ class PinUpdateTest(unittest.TestCase):
         diff = update_pin.prepare_patch(self.studio, self.repo, self.revision)
         self.assertEqual(self.changed_paths(diff), {
             update_pin.SOURCE_PIN.as_posix(), update_pin.SCHEMA_PIN.as_posix(),
+            *(path.as_posix() for path in self.copy),
         })
         self.assertEqual(diff.splitlines().count("+" + self.revision), 2)
+
+    def test_the_logging_copy_has_the_engine_source_below_a_line_that_names_it(self):
+        self.apply(self.revision)
+        self.assertIsNone(logging_copy.problem(self.studio))
+        first, rest = (self.studio / logging_copy.JAVA / "Writer.java").read_bytes().split(b"\n", 1)
+        self.assertRegex(first, b"^// Copied from engine/logging")
+        self.assertEqual(rest, self.upstream_writer.read_bytes())
+        self.assertRegex((self.studio / logging_copy.SERVICE).read_bytes(), b"^# .*\nWriter\n$")
+
+    def test_a_new_pin_changes_adds_and_deletes_logging_files(self):
+        self.apply(self.revision)
+        self.upstream_writer.write_bytes(b"class Writer { int lines; }")
+        self.write(self.upstream_writer.with_name("Added.java"), b"class Added {}\n")
+        self.apply(self.commit())
+        self.assertIsNone(logging_copy.problem(self.studio))
+        self.upstream_writer.unlink()
+        self.apply(self.commit())
+        self.assertIsNone(logging_copy.problem(self.studio))
+        self.assertEqual([path.name for path in (self.studio / logging_copy.JAVA).iterdir()],
+                         ["Added.java"])
+
+    def test_the_check_names_a_changed_extra_or_missing_file_and_the_repair_restores_it(self):
+        writer = self.studio / logging_copy.JAVA / "Writer.java"
+        changes = {
+            "Writer.java": lambda: writer.write_bytes(writer.read_bytes() + b"\n"),
+            "Extra.java": lambda: self.write(writer.with_name("Extra.java"), b"class Extra {} // \x0c\n"),
+            logging_copy.DIGESTS.name: lambda: (self.studio / logging_copy.DIGESTS).unlink(),
+            logging_copy.SERVICE.name: lambda: (self.studio / logging_copy.SERVICE).unlink(),
+        }
+        self.apply(self.revision)
+        for name, change in changes.items():
+            with self.subTest(name=name):
+                change()
+                found = logging_copy.problem(self.studio)
+                self.assertIn(name, found)
+                self.assertIn(f"--revision {self.revision} | git apply", found)
+                self.apply(self.revision)
+                self.assertIsNone(logging_copy.problem(self.studio))
+
+    def test_the_check_refuses_a_pin_that_moved_without_the_copy(self):
+        self.apply(self.revision)
+        self.write(self.studio / update_pin.SOURCE_PIN, b"b" * 40 + b"\n")
+        self.assertIn("for another commit", logging_copy.problem(self.studio))
+
+    def test_a_file_that_a_file_manager_leaves_in_the_copy_does_not_matter(self):
+        self.apply(self.revision)
+        self.write(self.studio / logging_copy.JAVA / ".DS_Store", b"\xff\x00")
+        self.assertIsNone(logging_copy.problem(self.studio))
+        self.assertEqual(update_pin.prepare_patch(self.studio, self.repo, self.revision), "")
+
+    def test_an_engine_file_without_a_place_in_studio_stops_preparation(self):
+        self.write(self.repo / logging_copy.MODULE / "resources/words.txt", b"words\n")
+        with self.assertRaisesRegex(ValueError, "no place for the Engine's .*words.txt"):
+            update_pin.prepare_patch(self.studio, self.repo, self.commit())
 
     def test_source_pin_refuses_a_name_or_an_abbreviated_commit(self):
         full_length_ref = "1" * 40
@@ -110,7 +182,8 @@ class PinUpdateTest(unittest.TestCase):
         before = {name: (self.studio / name).read_bytes() for name in paths}
         with patch.object(update_pin, "rebuild", return_value=(self.archive, self.engine)):
             diff = self.prepare_candidate()
-        self.assertEqual(self.changed_paths(diff), {name.as_posix() for name in paths})
+        self.assertEqual(self.changed_paths(diff),
+                         {name.as_posix() for name in (*paths, *self.copy)})
         self.assertEqual(before, {name: (self.studio / name).read_bytes() for name in paths})
         subprocess.run(["git", "apply"], cwd=self.studio, input=diff, text=True, check=True)
         for name in (update_pin.SOURCE_PIN, update_pin.SCHEMA_PIN):
