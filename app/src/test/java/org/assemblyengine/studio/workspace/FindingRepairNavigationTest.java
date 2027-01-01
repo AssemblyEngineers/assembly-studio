@@ -39,6 +39,7 @@ import org.assemblyengine.studio.WorkspaceTestSupport;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.LanguageServer.Diagnostic;
+import org.assemblyengine.studio.lsp.WorldServeFixture;
 import org.assemblyengine.studio.serve.Point;
 import org.assemblyengine.studio.serve.WorkspaceEdit.FileEdit;
 import org.assemblyengine.studio.serve.WorkspaceEdit.Position;
@@ -61,9 +62,9 @@ class FindingRepairNavigationTest {
   private static final String TYPO = "\"minecraft:stnoe\"";
   private static final String CORRECTED = "\"minecraft:stone\"";
   private static final String MALFORMED_BLOCK = "@";
-  private static final Path EAST = Path.of("a-east.ae");
-  private static final Path MID = Path.of("c-middle.ae");
-  private static final Path WEST = Path.of("d-west.ae");
+  private static final Path EAST = Path.of("bay/a-east.ae");
+  private static final Path MID = Path.of("bay/c-middle.ae");
+  private static final Path WEST = Path.of("bay/d-west.ae");
   @TempDir Path directory;
 
   @ParameterizedTest
@@ -72,7 +73,8 @@ class FindingRepairNavigationTest {
     var engine = TestEngine.runtime().resolve("ae");
     assumeTrue(Files.isExecutable(engine), "Install the pinned Engine runtime");
     var root = makeSite();
-    var site = DemoSite.openLocal(root);
+    WorldServeFixture.convert(engine, root);
+    var site = DemoSite.openWorld(WorldServeFixture.scope(engine, root).inspection());
     var view = openWorkspace(site, engine, theme, 1440, 900);
     try {
       WorkspaceTestSupport.awaitLoaded(view);
@@ -104,8 +106,9 @@ class FindingRepairNavigationTest {
     var engine = TestEngine.runtime().resolve("ae");
     assumeTrue(Files.isExecutable(engine), "Install the pinned Engine runtime");
     var root = makeSiteInputs();
-    writePier(root.resolve(EAST), "east", 1, 0, "", "minecraft:stone");
-    var site = DemoSite.openLocal(root);
+    writePier(root.resolve("a-east.ae"), "east", 1, 0, "", "minecraft:stone");
+    WorldServeFixture.convert(engine, root);
+    var site = DemoSite.openWorld(WorldServeFixture.scope(engine, root).inspection());
     var view = openWorkspace(site, engine, theme, 960, 640);
     try {
       WorkspaceTestSupport.awaitLoaded(view);
@@ -219,8 +222,8 @@ class FindingRepairNavigationTest {
     var preferences = EarthworksSite.preferences(directory.resolve("state"), root, null, engine);
     preferences.setSiteContext(
         root,
-        EarthworksSite.digest(root.resolve(".ae/snapshots")),
-        EarthworksSite.digest(root.resolve(".ae/registry")));
+        EarthworksSite.digest(root.resolve(".ae-world/snapshots")),
+        EarthworksSite.digest(root.resolve(".ae-world/registry")));
     return edt(() -> {
       StudioTheme.install(theme);
       var workspace =
@@ -315,10 +318,10 @@ class FindingRepairNavigationTest {
 
   private Path makeSite() throws Exception {
     var root = makeSiteInputs();
-    writePier(root.resolve(EAST), "east", 1, 1, "# 🌉\n", "minecraft:stnoe");
+    writePier(root.resolve("a-east.ae"), "east", 1, 1, "# 🌉\n", "minecraft:stnoe");
     writePier(root.resolve("b-other.ae"), "other", 2, 1, "", "minecraft:drit");
-    writePier(root.resolve(MID), "middle", 3, 1, "# 🌉\n\n\n", "minecraft:stnoe");
-    writePier(root.resolve(WEST), "west", 4, 1, "", "minecraft:stnoe");
+    writePier(root.resolve("c-middle.ae"), "middle", 3, 1, "# 🌉\n\n\n", "minecraft:stnoe");
+    writePier(root.resolve("d-west.ae"), "west", 4, 1, "", "minecraft:stnoe");
     return root;
   }
 
@@ -404,11 +407,11 @@ class FindingRepairNavigationTest {
       assertEquals("Go to source", source.getText());
       source.doClick();
       assertSource(view, 6);
-      view.reveal("middle");
+      view.reveal("bay.middle");
       view.run("view.inspector");
       view.run("finding.open-element");
       assertSource(view, 6);
-      view.reveal("middle");
+      view.reveal("bay.middle");
       var message = named(view.elementInspector(), "inspectorElementMessage");
       var inspectorSource = assertInstanceOf(JButton.class, named(message, "designMessageAction"));
       assertEquals("Go to source", inspectorSource.getText());

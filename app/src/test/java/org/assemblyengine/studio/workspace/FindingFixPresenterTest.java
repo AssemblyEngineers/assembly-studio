@@ -40,10 +40,10 @@ import javax.swing.text.JTextComponent;
 import org.assemblyengine.studio.WorkspaceTestSupport;
 import org.assemblyengine.studio.actions.Actions;
 import org.assemblyengine.studio.actions.CommandPaletteTest;
-import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.diff.DiffView;
 import org.assemblyengine.studio.lsp.LanguageServer.Diagnostic;
 import org.assemblyengine.studio.lsp.LanguageServerSession;
+import org.assemblyengine.studio.lsp.WorldServeFixture;
 import org.assemblyengine.studio.serve.WorkspaceEdit.Position;
 import org.assemblyengine.studio.settings.SiteState;
 import org.assemblyengine.studio.settings.SiteStateStore;
@@ -61,19 +61,20 @@ import org.assemblyengine.studio.workspace.editor.SessionOperations;
 import org.assemblyengine.studio.workspace.findings.FindingsTestHooks;
 import org.assemblyengine.studio.workspace.inspector.FindingCopy;
 import org.assemblyengine.studio.workspace.inspector.InspectorTestHooks;
+import org.assemblyengine.studio.workspace.site.SiteScope;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 class FindingFixPresenterTest {
-  private static final Path FIRST = Path.of("repairs/east/piers.ae");
-  private static final Path SECOND = Path.of("repairs/west/piers.ae");
-  private static final Path EXCLUDED = Path.of("repairs/yonder/piers.ae");
-  private static final Path OTHER = Path.of("spare.ae");
-  private static final Path SITE_FILE = Path.of("site.ae");
-  private static final String FIRST_ELEMENT = "east_edge_" + "viaduct_".repeat(14) + "north";
-  private static final String EAST = "east_edge";
-  private static final String WEST = "west_edge";
+  private static final Path FIRST = Path.of("bay/repairs/east/piers.ae");
+  private static final Path SECOND = Path.of("bay/repairs/west/piers.ae");
+  private static final Path EXCLUDED = Path.of("bay/repairs/yonder/piers.ae");
+  private static final Path OTHER = Path.of("bay/spare.ae");
+  private static final Path SITE_FILE = Path.of("world.ae");
+  private static final String FIRST_ELEMENT = "bay.east_edge_" + "viaduct_".repeat(14) + "north";
+  private static final String EAST = "bay.east_edge";
+  private static final String WEST = "bay.west_edge";
   private static final String EAST_CELLS =
       "cells east_edge { box = { min = [2, 0, 1] max = [2, 0, 1] } block = \"minecraft:stone\" }";
   private static final String WEST_CELLS =
@@ -169,7 +170,7 @@ class FindingFixPresenterTest {
   @Test
   void reviewingTheLastMatchingFixReturnsKeyboardFocusToTheFilter() throws Exception {
     open();
-    String filter = "west_edge · Unlisted block";
+    String filter = "bay.west_edge · Unlisted block";
     SwingUtilities.invokeAndWait(() -> {
       focus.move(query());
       query().setText(filter);
@@ -226,9 +227,9 @@ class FindingFixPresenterTest {
       assertConciseBlockFinding();
       press("go.next-finding");
     });
-    awaitWorkingSource(SECOND, "west_edge");
+    awaitWorkingSource(SECOND, WEST);
     awaitState(
-        () -> textVisible(view.view3dPane(), "Unlisted block in west_edge"),
+        () -> textVisible(view.view3dPane(), "Unlisted block in bay.west_edge"),
         "the working preview notice");
 
     startReadyReview(() -> press(FindingsTestHooks.REVIEW));
@@ -299,9 +300,10 @@ class FindingFixPresenterTest {
               westDeclaration.element().first(), westDeclaration.element().firstCharacter()));
       assertEquals(source.length(), westDeclaration.element().endCharacter());
       var diagnostic = FindingsTestHooks.selectedLiveFinding(view.allFindings()).diagnostic();
-      var nameStart = source.indexOf(WEST);
+      var local = "west_edge";
+      var nameStart = source.indexOf(local);
       assertEquals(
-          new Diagnostic.SourceRange(0, nameStart, nameStart + WEST.length()),
+          new Diagnostic.SourceRange(0, nameStart, nameStart + local.length()),
           diagnostic.primaryRange());
       var literal = "\"minecraft:stnoe\"";
       var start = source.indexOf(literal);
@@ -310,11 +312,12 @@ class FindingFixPresenterTest {
           diagnostic.displayRange());
       assertEquals(WEST, diagnostic.namedPart());
       assertFixPath(SECOND);
-      assertEquals("Edit in west_edge", namedText(comparison(), "findingFixTarget").getText());
-      assertTrue(textVisible(comparison(), "Preview selection stays on east_edge in " + SECOND));
+      assertEquals("Edit in bay.west_edge", namedText(comparison(), "findingFixTarget").getText());
+      assertTrue(
+          textVisible(comparison(), "Preview selection stays on bay.east_edge in " + SECOND));
       assertEquals(EAST, view.selectedElementForTest());
       var previewTitle = namedText(view.view3dPane(), "designMessageText");
-      assertTrue(previewTitle.getText().startsWith("east_edge: "));
+      assertTrue(previewTitle.getText().startsWith("bay.east_edge: "));
       assertEquals(
           previewTitle.getText(),
           namedText(view.elementInspector(), "designMessageText").getText());
@@ -363,8 +366,10 @@ class FindingFixPresenterTest {
 
   private void prepareSameLineSite(String source) throws Exception {
     fixture = EarthworksWorkspaceFixture.copy(temporary);
-    Files.createDirectories(fixture.site().resolve(SECOND).getParent());
-    Files.writeString(fixture.site().resolve(SECOND), source);
+    var file = fixture.site().resolve("repairs/west/piers.ae");
+    Files.createDirectories(file.getParent());
+    Files.writeString(file, source);
+    WorldServeFixture.convert(fixture.executable(), fixture.site());
   }
 
   private void rememberWestWithTheCaretAtEast(int eastColumn) throws Exception {
@@ -373,7 +378,12 @@ class FindingFixPresenterTest {
     var placement =
         new SiteState.View(null, null, ViewMode.SCENE.name(), false, null, null, null, saved);
     var tabs = new SiteState.Tabs(List.of(new SiteState.OpenTab(file, 2, eastColumn)), file);
-    SiteStateStore.open(fixture.preferences().siteStatesDirectory(), fixture.site())
+    SiteStateStore.open(
+            new SiteScope(
+                    fixture.site(),
+                    WorldServeFixture.scope(fixture.executable(), fixture.site()).inspection())
+                .windowSettings(fixture.preferences().siteStatesDirectory()),
+            fixture.site())
         .save(SiteState.empty().withView(placement).withTabs(tabs));
   }
 
@@ -417,16 +427,17 @@ class FindingFixPresenterTest {
     assertEquals("Edit in " + FIRST_ELEMENT, namedText(comparison(), "findingFixTarget").getText());
     assertEquals(FIRST.toString(), namedText(comparison(), "findingFixPath").getText());
     assertTrue(textVisible(comparison(), "Line 3, columns 11 to 27"));
-    assertTrue(textVisible(comparison(), "Preview selection stays on west_edge in " + SECOND));
+    assertTrue(textVisible(comparison(), "Preview selection stays on bay.west_edge in " + SECOND));
     assertEquals(
-        "Unlisted block in west_edge", namedText(view.view3dPane(), "designMessageText").getText());
-    assertEquals("west_edge", view.selectedElementForTest());
+        "Unlisted block in bay.west_edge",
+        namedText(view.view3dPane(), "designMessageText").getText());
+    assertEquals(WEST, view.selectedElementForTest());
     assertEquals(SECOND, view.editorPanel().currentFile());
     assertEquals(camera, view.view3dPane().camera());
     assertEquals(sizes, view.dockHost().sizes());
     press("go.next-finding");
     assertFixPath(SECOND);
-    assertEquals("Edit in west_edge", namedText(comparison(), "findingFixTarget").getText());
+    assertEquals("Edit in bay.west_edge", namedText(comparison(), "findingFixTarget").getText());
     assertFalse(textVisible(comparison(), "Preview selection stays on"));
     press("go.prev-finding");
     assertFixPath(FIRST);
@@ -777,7 +788,7 @@ class FindingFixPresenterTest {
 
   private void open() throws Exception {
     fixture = EarthworksWorkspaceFixture.copy(temporary);
-    design(FIRST, FIRST_ELEMENT, 2, "minecraft:stnoe");
+    design(FIRST, FIRST_ELEMENT.substring("bay.".length()), 2, "minecraft:stnoe");
     design(SECOND, "west_edge", 3, "minecraft:stnoe");
     design(EXCLUDED, "north_edge", 4, "missing_namespace:unknown_material");
     design(OTHER, "south_edge", 5, "minecraft:stnoe");
@@ -786,11 +797,11 @@ class FindingFixPresenterTest {
 
   private LanguageServerSession openWorkspace(Path launcher) throws Exception {
     focus = onEdt(DelayedFocus::new);
-    var model = DemoSite.openLocal(fixture.site());
+    var model = fixture.world();
     var engine = (LanguageServerSession) model.lsp();
     view = fixture.open(Theme.DARK, model, launcher, new SessionOperations());
     WorkspaceTestSupport.awaitLoaded(view);
-    fixture.selectStoredInputs(engine);
+    fixture.selectWorldInputs(engine);
     SwingUtilities.invokeAndWait(() -> {
       ReviewScreenshotTest.capture(view, new Dimension(960, 640), () -> {});
       view.run("view.findings");
@@ -810,9 +821,10 @@ class FindingFixPresenterTest {
   }
 
   private void design(Path file, String name, int x, String block) throws Exception {
-    Files.createDirectories(fixture.site().resolve(file).getParent());
+    var source = fixture.site().resolve(Path.of("bay").relativize(file));
+    Files.createDirectories(source.getParent());
     Files.writeString(
-        fixture.site().resolve(file),
+        source,
         """
         cells %s {
           box = { min = [%d, 0, 1] max = [%d, 0, 1] }

@@ -830,11 +830,14 @@ public final class CommandPaletteTest {
         focused.contains("Edit · Uses the history of the editor or text field that had focus."),
         focused.toString());
     var site = paletteRowLabels(picker.results(), 1);
-    assertTrue(site.contains(title + " (site design)"), site.toString());
-    assertTrue(site.contains("Uses this site’s design history from any pane."), site.toString());
+    var scope = context.worldWorkspace() ? "assembly" : "site";
+    var label = title + " (" + scope + " design)";
+    assertTrue(site.contains(label), site.toString());
+    assertTrue(
+        site.contains("Uses this " + scope + "’s design history from any pane."), site.toString());
     assertSame(origin, CommandPalette.focusBeforePalette(picker.search()));
 
-    picker.search().setText(title + " (site design)");
+    picker.search().setText(label);
     assertEquals(List.of(siteId), picker.rows().stream().map(StudioAction::id).toList());
     picker.search().setText(siteId);
     assertEquals(siteId, picker.results().getSelectedValue().id());

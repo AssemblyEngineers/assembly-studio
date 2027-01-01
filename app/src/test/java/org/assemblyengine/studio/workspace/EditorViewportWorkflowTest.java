@@ -129,8 +129,8 @@ class EditorViewportWorkflowTest {
               .filter(f -> PIERS.toString().equals(f.diagnostic().file()))
               .findFirst()
               .orElseThrow();
-      assertEquals(53, editor.caretLine(), pier.diagnostic().toString());
-      assertEquals(7, editor.caretColumn(), pier.diagnostic().toString());
+      assertEquals(55, editor.caretLine(), pier.diagnostic().toString());
+      assertEquals(11, editor.caretColumn(), pier.diagnostic().toString());
       return null;
     });
     awaitState(
