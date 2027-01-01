@@ -64,6 +64,27 @@ class LockedModulesTest {
   }
 
   @Test
+  void discoveryLeavesBothReleaseDeclarationsToTheEngine() throws Exception {
+    Path site = ExtensionFixtures.copy(temporary.resolve("site"));
+    StandInComponent.pin(site, "pulse", List.of());
+    ExtensionFixtures.replace(
+        site,
+        "fixture.test",
+        Map.of("requires", List.of("pulse"), "minimumVersions", Map.of("pulse", "2.0.0")),
+        "1.0.0");
+    Path cache = temporary.resolve("cache");
+    for (String release : List.of("1.9.0", "2.0.0", "3.0.0", "")) {
+      ExtensionFixtures.replace(site, "pulse", Map.of("compatibleSince", "3.0.0"), release);
+      var snapshot = LockedModules.read(site, cache);
+      assertTrue(snapshot.notices().isEmpty(), snapshot.notices()::toString);
+      assertEquals(
+          List.of("pulse", "fixture.test"),
+          snapshot.modules().stream().map(LockedModules.Module::name).toList());
+      assertEquals(snapshot.lockFingerprint(), LockedModules.lockFingerprint(site));
+    }
+  }
+
+  @Test
   void realFixtureExtractsByVerifiedNestedDigestAndRepairsCorruptCache() throws Exception {
     Path site = ExtensionFixtures.copy(temporary.resolve("site"));
     Path cache = temporary.resolve("cache");
