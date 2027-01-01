@@ -476,7 +476,8 @@ fun prepareTerrainWorld(ae: File, site: TerrainSite, folder: File, log: File): S
 val prepareRealTerrainTiles = tasks.register("prepareRealTerrainTiles") {
     group = "verification"
     description = "Has the pinned Engine build the tiles of the saved real terrain that the tests draw."
-    dependsOn(prepareRealTerrainAssets, tasks.testClasses)
+    // The conversion runs with the whole test classpath, which holds more than the test classes.
+    dependsOn(prepareRealTerrainAssets, sourceSets.test.get().runtimeClasspath)
     // What there is to do is found by looking, which costs a second, so the task always runs.
     outputs.upToDateWhen { false }
     doLast { withRealTerrainLock {
