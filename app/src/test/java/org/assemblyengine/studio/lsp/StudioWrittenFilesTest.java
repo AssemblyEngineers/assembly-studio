@@ -77,6 +77,15 @@ class StudioWrittenFilesTest {
   }
 
   @Test
+  void losingTheStoreDirectoryIsNotADesignEdit() throws Exception {
+    var site = directory.toRealPath();
+    var writes = new SavedDocumentWrites();
+    watch(site, writes).written(List.of(Path.of(".ae")), 1);
+
+    assertFalse(reports.getFirst().sourceChanged());
+  }
+
+  @Test
   void aKitStudioWroteIsRecordedAsADesignSource() throws Exception {
     var site = directory.toRealPath();
     var kits = Files.createDirectories(site.resolve("data").resolve("kits"));

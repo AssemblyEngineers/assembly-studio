@@ -19,12 +19,17 @@ public final class DesignFiles {
 
   private DesignFiles() {}
 
+  /// A design name has a stem before its extension. The site's .ae directory has none.
+  public static boolean hasDesignName(Path path) {
+    return path.toString().endsWith(".ae") && !path.endsWith(".ae");
+  }
+
   /// The site block and locked libraries cannot hold a new site element.
   public static boolean acceptsElements(Path path) {
     var normalized = path.normalize();
     return !normalized.isAbsolute()
         && !normalized.startsWith("..")
-        && normalized.toString().endsWith(".ae")
+        && hasDesignName(normalized)
         && !normalized.equals(Path.of("site.ae"))
         && !normalized.startsWith(Path.of(".ae", "libraries"));
   }
@@ -106,7 +111,7 @@ public final class DesignFiles {
   /// there has to be named as the disk names it.
   public static boolean isDesign(Path site, Path file) {
     var path = file.normalize();
-    if (!path.toString().endsWith(".ae") || otherCase(site, path)) return false;
+    if (!hasDesignName(path) || otherCase(site, path)) return false;
     var below = below(site, path);
     if (below == null) return false;
     if (below.getNameCount() == 1) return true;

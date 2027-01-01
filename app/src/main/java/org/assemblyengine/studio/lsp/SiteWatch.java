@@ -13,6 +13,7 @@ import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.BiConsumer;
 import java.util.function.Function;
+import org.assemblyengine.studio.contracts.DesignFiles;
 import org.assemblyengine.studio.contracts.LibraryStore;
 import org.assemblyengine.studio.lsp.DocumentLifecycle.Buffer;
 import org.assemblyengine.studio.lsp.LanguageServer.FileEvent;
@@ -164,13 +165,13 @@ final class SiteWatch {
   /// A design file, a kit or the site's lock: what Studio writes small and the engine compiles.
   private boolean designSource(Path file) {
     String name = file.getFileName().toString();
-    return name.endsWith(".ae") || name.endsWith(".aekit") || file.equals(lock);
+    return DesignFiles.hasDesignName(file) || name.endsWith(".aekit") || file.equals(lock);
   }
 
   private boolean designSourceEvent(Map<String, Object> change) {
     var file = Path.of(URI.create((String) change.get("uri")));
     String name = file.getFileName().toString();
-    if (!name.endsWith(".ae") && !name.endsWith(".aekit"))
+    if (!DesignFiles.hasDesignName(file) && !name.endsWith(".aekit"))
       return file.equals(lock) || name.endsWith(".jar");
     var open = openBuffer.apply(site.relativize(file));
     // Studio saving an already checked open buffer is not a second source edit.

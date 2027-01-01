@@ -1,6 +1,7 @@
 package org.assemblyengine.studio.lsp;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.file.Files;
@@ -30,6 +31,20 @@ class SavedDocumentWritesDatingTest {
       Files.writeString(file, "# saved\n");
       recording.saved("# saved\n");
     }
+  }
+
+  @Test
+  void theStoreNameIsNotADesignButADotFileWithAStemIs() throws Exception {
+    for (var name : List.of(".ae", ".ae-world", "bay/.ae", ".ae/draft.ae", ".ae-world/draft.ae"))
+      assertFalse(SavedDocumentWrites.designFile(Path.of(name)), name);
+
+    var draft = Files.writeString(site.resolve(".draft.ae"), "# draft\n");
+    var kit =
+        Files.writeString(Files.createDirectory(site.resolve("data")).resolve(".aekit"), "# kit\n");
+    writes.dateDesigns(site);
+
+    assertTrue(writes.writtenAt(draft).isPresent());
+    assertTrue(writes.writtenAt(kit).isPresent());
   }
 
   @Test

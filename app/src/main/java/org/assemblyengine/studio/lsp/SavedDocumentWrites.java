@@ -20,6 +20,7 @@ import java.util.Map;
 import java.util.OptionalLong;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.locks.ReentrantLock;
+import org.assemblyengine.studio.contracts.DesignFiles;
 import org.assemblyengine.studio.contracts.SitePath;
 import org.jspecify.annotations.Nullable;
 
@@ -130,7 +131,7 @@ public final class SavedDocumentWrites {
   /// writes under `.claude`, and such a file there marked an open review as needing another check.
   public static boolean designFile(Path relative) {
     var name = relative.toString();
-    if (!name.endsWith(".ae") && !name.endsWith(".aekit")) return false;
+    if (!DesignFiles.hasDesignName(relative) && !name.endsWith(".aekit")) return false;
     for (int i = 0; i < relative.getNameCount() - 1; i++)
       if (relative.getName(i).toString().startsWith(".")) return false;
     return true;

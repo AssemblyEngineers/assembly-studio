@@ -1968,6 +1968,32 @@ class JobResultWorkspaceTest {
     assertNull(reason(ProposalController.ACCEPT));
   }
 
+  @Test
+  void aLateNoticeOfTheLockFolderAndAutomaticSaveLeavesTheSolveToAccept() throws Exception {
+    var file = Files.createDirectories(site.resolve("bay")).resolve("piece.ae");
+    try (var recording = model.lsp().savedDocumentWrites().beginWrite(file)) {
+      Files.writeString(file, "# saved for Solve\n");
+      recording.saved("# saved for Solve\n");
+    }
+    SwingUtilities.invokeAndWait(
+        () -> view.proposals().jobStarted(JobSite.DONE, "org.example.solver", JobSite.BINDING));
+
+    // On a new world the first save can create .ae for the lock. The watcher can deliver that
+    // folder before the saved file, with both notices arriving after the solve began.
+    hear(site.resolve(".ae"));
+    hear(file);
+    preview(JobSite.DONE);
+
+    until(
+        "finish the design check",
+        () -> !EditorPanel.SOLVE_ADMISSION_WAIT.equals(reason(ProposalController.ACCEPT)));
+    assertNull(reason(ProposalController.ACCEPT));
+
+    Files.writeString(file, "# changed since Solve\n");
+    hear(file);
+    assertEquals(ReviewTestHooks.DESIGN_CHANGED, reason(ProposalController.ACCEPT));
+  }
+
   // A save in another program and then Solve is ordinary use, however late the notice comes.
   @ParameterizedTest
   @ValueSource(strings = {"data/kits/spare.aekit", "plots/spare.ae"})
