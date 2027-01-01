@@ -76,7 +76,11 @@ public final class FetchSnapshot {
   /// @param listener told of each event line on the event thread, or null
   public CommandReport run(Invocation invocation, StreamingRunner.@Nullable Listener listener) {
     String error = validateInvocation(invocation);
-    if (error != null) return invalid(error);
+    if (error != null) {
+      // Every reason validation gives is in Studio's own words.
+      if (invocation != null) CommandLog.refused(invocation, error);
+      return invalid(error);
+    }
     String server = invocation.arguments().get(14);
     return CommandSupport.report(
         runner.fetch(invocation, listener),

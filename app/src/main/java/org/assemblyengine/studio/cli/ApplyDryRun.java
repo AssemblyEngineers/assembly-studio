@@ -45,15 +45,21 @@ public final class ApplyDryRun {
   }
 
   private final WorldInspect inspect = new WorldInspect();
+  private volatile boolean cancelled;
 
   public void cancel() {
+    cancelled = true;
     inspect.cancel();
     runner.cancel();
   }
 
   public CommandReport run(Invocation invocation) {
     String error = validateInvocation(invocation);
-    if (error != null) return invalid(error);
+    if (error != null) {
+      // Every reason validation gives is in Studio's own words.
+      if (invocation != null) CommandLog.refused(invocation, error);
+      return invalid(error);
+    }
     var args = invocation.arguments();
     var expected = invocation.world();
     if (expected == null) {
@@ -61,6 +67,7 @@ public final class ApplyDryRun {
           DryRunObservation.before(invocation.directory(), args.get(5), args.get(2), null);
       return CommandSupport.report(runner.run(invocation), observation::report);
     }
+    ProcessRunner.Result result = null;
     try {
       var current = PlanGeneration.inspectWorld(inspect, invocation, expected, true);
       var world = current.format();
@@ -72,14 +79,16 @@ public final class ApplyDryRun {
           || metadata.blocking()
           || !metadata.dimension().equals(current.assembly().dimension())
           || Path.of(args.get(7)).normalize().startsWith(world.root()))
-        return invalid("Choose a complete, current plan in this world.");
+        return refused(invocation, "Choose a complete, current plan in this world.");
       var store = ReceiptStoreInspection.inspect(world);
       if (store.acceptedReceipts().isEmpty()
           || store.pendingIndex()
           || !store.reconciliation().isEmpty())
-        return invalid("Check the world history and settle unfinished work first.");
-      return CommandSupport.report(runner.scoped(invocation, current, null), observation::report);
+        return refused(invocation, "Check the world history and settle unfinished work first.");
+      result = runner.scoped(invocation, current, null);
+      return CommandSupport.report(result, observation::report);
     } catch (IOException | SecurityException | IllegalArgumentException failure) {
+      CommandLog.failed(invocation, result, failure, cancelled);
       return invalid(CommandSupport.message(failure));
     }
   }
@@ -221,6 +230,12 @@ public final class ApplyDryRun {
           CommandReport.DryRunFailure.CONNECTION_FAILED;
       default -> null;
     };
+  }
+
+  /// For a reason in Studio's own words, which the log can take as it is.
+  private static CommandReport refused(Invocation invocation, String reason) {
+    CommandLog.refused(invocation, reason);
+    return invalid(reason);
   }
 
   private static CommandReport invalid(String message) {

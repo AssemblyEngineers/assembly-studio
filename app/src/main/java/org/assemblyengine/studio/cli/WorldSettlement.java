@@ -13,6 +13,7 @@ import org.assemblyengine.studio.json.Json;
 public final class WorldSettlement {
   private final ProcessRunner runner = new ProcessRunner(1024 * 1024);
   private final WorldInspect inspect = new WorldInspect();
+  private volatile boolean cancelled;
   private final Invocation invocation;
   private final WorldInspection.World expected;
   private final WorldInspection.Pending pending;
@@ -80,27 +81,36 @@ public final class WorldSettlement {
   }
 
   public void cancel() {
+    cancelled = true;
     inspect.cancel();
     runner.cancel();
   }
 
   public CommandReport run(Invocation confirmed) {
     if (!invocation.equals(confirmed) || javax.swing.SwingUtilities.isEventDispatchThread())
-      return new CommandReport("Review this settlement again.", "", "");
+      return refused("Review this settlement again.");
+    ProcessRunner.Result result = null;
     try {
       if (!inputs.matches(invocation, config, pending.path()))
-        return new CommandReport("Settlement inputs changed. Review the command again.", "", "");
+        return refused("Settlement inputs changed. Review the command again.");
       var current = PlanGeneration.inspectWorld(inspect, invocation, expected, false);
       if (!pending.equals(current.pending()) || !inputs.matches(invocation, config, pending.path()))
-        return new CommandReport("The pending operation changed. Inspect the world again.", "", "");
-      var result = runner.scoped(invocation, current, null);
+        return refused("The pending operation changed. Inspect the world again.");
+      result = runner.scoped(invocation, current, null);
       var report = CommandSupport.report(result, this::report);
-      return report.observation() instanceof CommandReport.Settled
-          ? report
-          : CommandSupport.uncertainWrites(report, "Inspect the world again before retrying.");
+      if (report.observation() instanceof CommandReport.Settled) return report;
+      if (result instanceof ProcessRunner.Completed) CommandLog.unverified(invocation);
+      return CommandSupport.uncertainWrites(report, "Inspect the world again before retrying.");
     } catch (IOException | SecurityException | IllegalArgumentException failure) {
+      CommandLog.failed(invocation, result, failure, cancelled);
       return new CommandReport(CommandSupport.message(failure), "", "");
     }
+  }
+
+  /// For a reason in Studio's own words, which the log can take as it is.
+  private CommandReport refused(String reason) {
+    CommandLog.refused(invocation, reason);
+    return new CommandReport(reason, "", "");
   }
 
   private CommandReport report(String stdout, int exit) {

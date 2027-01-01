@@ -10,8 +10,9 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.slf4j.event.Level;
 
-/// The one line a command that did not complete leaves in the log. Arguments name servers, sites
-/// and files, and the output can quote them, so the line holds only words from a fixed list.
+/// The one line a command that was refused or did not complete leaves in the log. Arguments name
+/// servers, sites and files, and the output can quote them, so the line holds only words from a
+/// fixed list.
 final class CommandLog {
   private static final Logger LOG = LoggerFactory.getLogger(CommandLog.class);
 
@@ -40,6 +41,13 @@ final class CommandLog {
 
   /// Returns the result it was given, so that a command is logged where its result is decided.
   static ProcessRunner.Result note(Invocation invocation, ProcessRunner.Result result) {
+    return note(invocation, result, null);
+  }
+
+  /// @param why what to add to the line: a phrase of Studio's own, or the system's reason for not
+  ///   starting the process. Nothing that can quote an argument or a file.
+  static ProcessRunner.Result note(
+      Invocation invocation, ProcessRunner.Result result, @Nullable String why) {
     if (result instanceof ProcessRunner.Completed) return result;
     // Exit code 1 is the ordinary answer of a refusal or of findings.
     var ordinary =
@@ -50,11 +58,50 @@ final class CommandLog {
     var cause = cause(result);
     if (cause != null) entry = entry.setCause(TraceOnly.of(cause));
     entry.log(
-        "ae {} ended with {}{}",
+        "ae {} ended with {}{}{}",
         words(invocation.arguments()),
         result.getClass().getSimpleName(),
-        exit.isPresent() ? ", exit code " + exit.getAsInt() : "");
+        exit.isPresent() ? ", exit code " + exit.getAsInt() : "",
+        why == null ? "" : ": " + why);
     return result;
+  }
+
+  /// A command Studio turned down before a process could run.
+  ///
+  /// @param reason a phrase of Studio's own, never an exception's message
+  static void refused(Invocation invocation, String reason) {
+    refused(invocation.arguments(), reason, null);
+  }
+
+  static void refused(
+      List<String> arguments, @Nullable String reason, @Nullable Throwable failure) {
+    var entry = LOG.atWarn();
+    if (failure != null) entry = entry.setCause(TraceOnly.of(failure));
+    entry.log(
+        "ae {} was refused by Studio{}", words(arguments), reason == null ? "" : ": " + reason);
+  }
+
+  /// A command that ended in an exception. A `result` other than completed was logged by the runner
+  /// that made it.
+  static void failed(
+      Invocation invocation,
+      ProcessRunner.@Nullable Result result,
+      Exception failure,
+      boolean cancelled) {
+    if (result == null && cancelled)
+      LOG.info("ae {} was cancelled before it started", words(invocation.arguments()));
+    else if (result == null) refused(invocation.arguments(), null, failure);
+    else if (result instanceof ProcessRunner.Completed)
+      LOG.warn(
+          "ae {} completed, but Studio could not use the result",
+          words(invocation.arguments()),
+          TraceOnly.of(failure));
+  }
+
+  /// A command that completed without leaving what it should have.
+  static void unverified(Invocation invocation) {
+    LOG.warn(
+        "ae {} completed, but Studio could not verify the outcome", words(invocation.arguments()));
   }
 
   static String words(List<String> arguments) {

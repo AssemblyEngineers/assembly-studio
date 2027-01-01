@@ -98,27 +98,31 @@ public final class RenderGeneration {
     try {
       validateInvocation(invocation);
     } catch (IllegalArgumentException e) {
+      CommandLog.refused(invocation, "an argument is not valid.");
       return new Outcome(invalid(e.getMessage()), false);
     }
     List<String> args = invocation.arguments();
     String invalid = CommandSupport.validatePaths(invocation);
-    if (invalid != null) return new Outcome(invalid(invalid), false);
+    if (invalid != null) return refused(invocation, invalid);
     var expected = invocation.world();
     if (expected == null)
       return outcome(runner.run(invocation), args.get(2), args.get(6), args.get(8), cameraOf(args));
+    ProcessRunner.Result result = null;
     try {
       var current = PlanGeneration.inspectWorld(new WorldInspect(), invocation, expected, true);
       var manifest = PlanInspection.inspect(current.format(), args.get(2)).manifest();
       if (manifest == null || !manifest.views().contains(args.get(6)))
-        return new Outcome(invalid("Choose a saved view of this world plan."), false);
+        return refused(invocation, "Choose a saved view of this world plan.");
+      result = runner.scoped(invocation, current, null);
       return outcome(
-          runner.scoped(invocation, current, null),
+          result,
           args.get(2),
           args.get(6),
           args.get(8),
           cameraOf(args),
           manifest.worldRenderDirectory());
     } catch (IOException | SecurityException | IllegalArgumentException failure) {
+      CommandLog.failed(invocation, result, failure, false);
       return new Outcome(invalid(CommandSupport.message(failure)), false);
     }
   }
@@ -276,6 +280,12 @@ public final class RenderGeneration {
     return parsed instanceof RenderEvents.Rendered
         ? report
         : CommandSupport.uncertainWrites(report, UNCERTAIN);
+  }
+
+  /// For a reason in Studio's own words, which the log can take as it is.
+  private static Outcome refused(Invocation invocation, String reason) {
+    CommandLog.refused(invocation, reason);
+    return new Outcome(invalid(reason), false);
   }
 
   private static CommandReport invalid(@Nullable String message) {

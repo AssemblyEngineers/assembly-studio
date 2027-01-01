@@ -254,7 +254,7 @@ public final class MutationRuns {
         pending = false;
         execution = executeReviewed(canonical, timer);
       } catch (MutationReview.ReviewException e) {
-        execution = Execution.refused(e.reason());
+        execution = refused(e.reason());
       } catch (Throwable e) {
         // The refusal shown to the user does not say what failed.
         LOG.error("A world command could not be started", TraceOnly.of(e));
@@ -269,13 +269,13 @@ public final class MutationRuns {
 
     private Execution executeReviewed(Path canonical, ScheduledExecutorService timer)
         throws IOException, MutationReview.ReviewException {
-      if (lease == null) return Execution.refused(MutationReview.Failure.UNAVAILABLE);
+      if (lease == null) return refused(MutationReview.Failure.UNAVAILABLE);
       // The reviewed path must still name the leased site on both sides of the disk checks.
       if (!canonical.equals(ownership.resolve(review.site())))
-        return Execution.refused(MutationReview.Failure.CHANGED);
+        return refused(MutationReview.Failure.CHANGED);
       review.revalidate();
       if (!canonical.equals(ownership.resolve(review.site())))
-        return Execution.refused(MutationReview.Failure.CHANGED);
+        return refused(MutationReview.Failure.CHANGED);
 
       command = Objects.requireNonNull(commands.get());
       synchronized (this) {
@@ -285,6 +285,11 @@ public final class MutationRuns {
       validated.complete(null);
       deliverCancellation();
       return runCommand(timer);
+    }
+
+    private Execution refused(MutationReview.Failure reason) {
+      CommandLog.refused(review.invocation(), reason.name());
+      return Execution.refused(reason);
     }
 
     private Execution runCommand(ScheduledExecutorService timer) {

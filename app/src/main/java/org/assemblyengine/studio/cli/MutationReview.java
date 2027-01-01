@@ -131,6 +131,15 @@ public final class MutationReview {
     }
   }
 
+  /// Notes in the log that a command was turned down while its review was prepared. Capture itself
+  /// does not, since it also answers whether a command is on offer.
+  public static void logRefusal(Mode mode, @Nullable Throwable problem) {
+    var arguments = List.of(mode == Mode.APPLY ? "apply" : "rollback");
+    if (problem instanceof ReviewException refusal)
+      CommandLog.refused(arguments, refusal.reason().name(), null);
+    else CommandLog.refused(arguments, null, problem);
+  }
+
   private record Snapshot(byte[] engine, byte[] config, Map<String, byte[]> site) {}
 
   private record Artifacts(

@@ -100,7 +100,8 @@ public final class StreamingRunner {
           invocation,
           new ProcessRunner.StartupFailure(
               new IOException("Choose the solve for the open assembly again."),
-              ProcessRunner.Lifecycle.notLaunched()));
+              ProcessRunner.Lifecycle.notLaunched()),
+          "not the solve of the open assembly");
     return inspected(invocation, listener);
   }
 
@@ -112,25 +113,29 @@ public final class StreamingRunner {
   private ProcessRunner.Result inspected(Invocation invocation, @Nullable Listener listener) {
     var expected = invocation.world();
     if (expected == null) return run(invocation, listener);
+    // The check under way, for the log. None once the command is launched, which logs for itself.
+    String checking = "world inspection";
     try {
       var current = PlanGeneration.inspectWorld(inspection, invocation, expected, true);
       // Inspection runs another process. A reviewed target may change while it is running.
+      checking = "target changed";
       if (invocation.readTarget() != null && !FetchWorld.matchesReadTarget(invocation))
         throw new IOException(FetchWorld.TARGET_CHANGED);
+      checking = "target check";
       if (listener != null) listener.checkTarget();
+      checking = null;
       return run(invocation, listener, current);
     } catch (IOException | SecurityException | IllegalArgumentException failure) {
-      if (cancelled)
-        return CommandLog.note(
-            invocation,
-            new ProcessRunner.Cancelled(
-                new ProcessRunner.Evidence(java.util.OptionalInt.empty(), new byte[0], new byte[0]),
-                ProcessRunner.Lifecycle.notLaunched()));
-      return CommandLog.note(
-          invocation,
-          new ProcessRunner.StartupFailure(
-              new IOException(CommandSupport.message(failure), failure),
-              ProcessRunner.Lifecycle.notLaunched()));
+      ProcessRunner.Result result =
+          cancelled
+              ? new ProcessRunner.Cancelled(
+                  new ProcessRunner.Evidence(
+                      java.util.OptionalInt.empty(), new byte[0], new byte[0]),
+                  ProcessRunner.Lifecycle.notLaunched())
+              : new ProcessRunner.StartupFailure(
+                  new IOException(CommandSupport.message(failure), failure),
+                  ProcessRunner.Lifecycle.notLaunched());
+      return checking == null ? result : CommandLog.note(invocation, result, checking);
     }
   }
 
@@ -138,8 +143,14 @@ public final class StreamingRunner {
       Invocation invocation,
       @Nullable Listener listener,
       org.assemblyengine.studio.artifacts.WorldInspection.@Nullable World world) {
-    if (listener == null)
-      return world == null ? runner.run(invocation) : runner.scoped(invocation, world, null);
+    if (listener == null) {
+      try {
+        return world == null ? runner.run(invocation) : runner.scoped(invocation, world, null);
+      } catch (RuntimeException e) {
+        noteThrown(invocation, e);
+        throw e;
+      }
+    }
     var dispatch = new Dispatch(listener);
     var lines = new Lines(dispatch::event);
     ProcessRunner.Result result = null;
@@ -151,17 +162,21 @@ public final class StreamingRunner {
       return result;
     } catch (RuntimeException e) {
       // The listener must hear that the run is over, whatever the reason.
-      result =
-          CommandLog.note(
-              invocation,
-              new ProcessRunner.StartupFailure(
-                  new IOException(CommandSupport.message(e), e),
-                  ProcessRunner.Lifecycle.notLaunched()));
+      result = noteThrown(invocation, e);
       throw e;
     } finally {
       lines.finish();
       dispatch.finished(result);
     }
+  }
+
+  /// The runner logs the results it returns, so what it throws is logged here.
+  private static ProcessRunner.Result noteThrown(Invocation invocation, RuntimeException failure) {
+    return CommandLog.note(
+        invocation,
+        new ProcessRunner.StartupFailure(
+            new IOException(CommandSupport.message(failure), failure),
+            ProcessRunner.Lifecycle.notLaunched()));
   }
 
   /// Reads one line as an event, keeping it as raw text when it is not a JSON object.

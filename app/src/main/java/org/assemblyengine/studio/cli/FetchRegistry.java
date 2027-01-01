@@ -47,16 +47,16 @@ public final class FetchRegistry {
         || !args.get(2).equals("registry")
         || !args.get(3).equals("--servers")
         || !args.get(5).equals("--server"))
-      return invalid("arguments must match the fixed fetch registry command.");
+      return refused(invocation, "arguments must match the fixed fetch registry command.");
     try {
       if (!Path.of(args.get(4)).isAbsolute())
-        return invalid("configuration path must be absolute.");
+        return refused(invocation, "configuration path must be absolute.");
       FetchRegistryEvents.validateServer(args.get(6));
     } catch (IllegalArgumentException e) {
-      return invalid("invalid configuration path or server name.");
+      return refused(invocation, "invalid configuration path or server name.");
     }
     String pathError = CommandSupport.validatePaths(invocation);
-    if (pathError != null) return invalid(pathError);
+    if (pathError != null) return refused(invocation, pathError);
     var expected = invocation.world();
     ProcessRunner.Result processResult;
     try {
@@ -68,6 +68,7 @@ public final class FetchRegistry {
                   PlanGeneration.inspectWorld(new WorldInspect(), invocation, expected, true),
                   null);
     } catch (IOException | SecurityException | IllegalArgumentException failure) {
+      CommandLog.failed(invocation, null, failure, false);
       return invalid(CommandSupport.message(failure));
     }
     return CommandSupport.report(
@@ -90,6 +91,12 @@ public final class FetchRegistry {
       summary = "Block list fetch failed (" + failure.kind() + "): " + failure.message();
     else summary = "The engine returned an unreadable block list result.";
     return new CommandReport(summary + CommandSupport.exitSuffix(OptionalInt.of(exit)), stdout, "");
+  }
+
+  /// For a reason in Studio's own words, which the log can take as it is.
+  private static CommandReport refused(Invocation invocation, String reason) {
+    CommandLog.refused(invocation, reason);
+    return invalid(reason);
   }
 
   private static CommandReport invalid(String message) {

@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.io.IOException;
 import java.nio.file.Path;
 import java.time.Clock;
 import java.time.Duration;
@@ -44,6 +45,15 @@ class ConnectionLifetimeTest {
   }
 
   private LiveLanguageServer start() {
+    return start(builder -> {
+      var serve = new ControlledServe();
+      started.add(serve);
+      launched.add(serve);
+      return serve;
+    });
+  }
+
+  private LiveLanguageServer start(LiveLanguageServer.ProcessStarter starter) {
     server =
         new LiveLanguageServer(
             List.of("ae", "serve"),
@@ -51,12 +61,7 @@ class ConnectionLifetimeTest {
             null,
             null,
             Clock.systemUTC(),
-            builder -> {
-              var serve = new ControlledServe();
-              started.add(serve);
-              launched.add(serve);
-              return serve;
-            },
+            starter,
             (slow, expired) -> () -> {},
             time.timers().get(),
             new SavedDocumentWrites());
@@ -166,6 +171,135 @@ class ConnectionLifetimeTest {
 
     log.await("engine exited status=3 generation=1 pid=");
     assertExitLevel(log, "status=3 generation=1", " WARN ");
+  }
+
+  @Test
+  void anEngineStoppedBecauseItsOutputEndedSaysSoOnce() throws Exception {
+    var log = new CapturedLog();
+    var serve = ready();
+
+    serve.endOutput();
+
+    log.await("engine exited status=137 generation=1 pid=");
+    assertStop(log, "output ended");
+  }
+
+  /// A crash closes the pipes before Java has the exit status, and is not a stop of Studio's.
+  @Test
+  void anEngineThatIsEndingByItselfIsNotStoppedInTheLog() throws Exception {
+    var log = new CapturedLog();
+    var serve = ready();
+
+    serve.endOutput();
+    Thread.sleep(50);
+    serve.exit(3);
+
+    log.await("engine exited status=3 generation=1 pid=");
+    assertExitLevel(log, "status=3 generation=1", " WARN ");
+    var text = log.text();
+    assertFalse(text.contains("ending engine after"), () -> text);
+  }
+
+  @Test
+  void anEngineStoppedBecauseAWriteFailedSaysSoOnce() throws Exception {
+    var log = new CapturedLog();
+    var serve = ready();
+
+    serve.breakInput();
+    server.request("ae/test", Map.of());
+
+    log.await("engine exited status=137 generation=1 pid=");
+    assertStop(log, "write failure");
+    var text = log.text();
+    assertTrue(text.contains("java.io.IOException: Broken pipe"), () -> text);
+  }
+
+  @Test
+  void anEngineStoppedForAWatchOverflowSaysSoOnce() throws Exception {
+    var log = new CapturedLog();
+    var serve = ready();
+
+    server.watchedChanges().fault(1, serve, null);
+    server.watchedChanges().fault(1, serve, null);
+
+    log.await("engine exited status=137 generation=1 pid=");
+    assertStop(log, "watch overflow");
+  }
+
+  @Test
+  void aFailedWatchKeepsTheMessageOfAFileFailureOnly() throws Exception {
+    var log = new CapturedLog();
+    var serve = ready();
+
+    server.watchedChanges().fault(1, serve, new IOException("Too many open files"));
+
+    log.await("engine exited status=137 generation=1 pid=");
+    assertStop(log, "watch failure");
+    var text = log.text();
+    assertTrue(text.contains("java.io.IOException: Too many open files"), () -> text);
+
+    var second = launched();
+    second.initialize();
+    EngineWaits.awaitReady(server);
+    server.watchedChanges().fault(2, second, new IllegalStateException("quoted design text"));
+
+    log.await("engine exited status=137 generation=2 pid=");
+    var later = log.text();
+    assertTrue(later.contains("java.lang.IllegalStateException"), () -> later);
+    assertFalse(later.contains("quoted design text"), () -> later);
+  }
+
+  @Test
+  void theKillAfterARefusedStartIsNotAWarning() throws Exception {
+    var log = new CapturedLog();
+    start();
+    var serve = launched();
+
+    serve.refuse(serve.next("initialize"), -32603, "refused", Map.of());
+
+    log.await("engine exited status=137 generation=1 pid=");
+    assertExitLevel(log, "status=137 generation=1", " INFO ");
+    var text = log.text();
+    assertTrue(text.contains("engine startup failed generation=1 pid="), () -> text);
+  }
+
+  @Test
+  void aProgramTheSystemCannotStartIsLoggedWithTheSystemsReason() throws Exception {
+    var log = new CapturedLog();
+    var why = "Cannot run program \"ae\": error=13, Permission denied";
+
+    start(builder -> {
+      throw new IOException(why);
+    });
+
+    log.await("engine startup failed generation=1 pid=not started: " + why);
+    var text = log.text();
+    assertTrue(text.contains("engine startup error type=IOException: " + why), () -> text);
+  }
+
+  @Test
+  void anyOtherStartFailureIsLoggedWithoutItsMessage() throws Exception {
+    var log = new CapturedLog();
+
+    start(builder -> {
+      throw new IllegalStateException("quoted reply");
+    });
+
+    log.await("engine startup failed generation=1 pid=not started");
+    var text = log.text();
+    assertTrue(text.contains("engine startup error type=IllegalStateException"), () -> text);
+    assertFalse(text.contains("quoted reply"), () -> text);
+  }
+
+  /// One line names the reason, and the exit it caused is no warning.
+  private static void assertStop(CapturedLog log, String cause) throws Exception {
+    var text = log.text();
+    var stops = text.lines().filter(l -> l.contains("ending engine after")).toList();
+    var first = stops.stream().filter(l -> l.contains("generation=1 ")).toList();
+    assertEquals(1, first.size(), () -> text);
+    assertTrue(first.getFirst().contains("ending engine after " + cause + " generation=1 pid="));
+    assertTrue(first.getFirst().contains(" WARN "), first::getFirst);
+    assertExitLevel(log, "status=137 generation=1", " INFO ");
   }
 
   private static void assertExitLevel(CapturedLog log, String exit, String level) throws Exception {

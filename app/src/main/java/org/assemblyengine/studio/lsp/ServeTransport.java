@@ -11,6 +11,8 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
@@ -106,6 +108,9 @@ final class ServeTransport implements SiteSuccession.Member {
   private volatile @Nullable Process process;
   private volatile @Nullable Inspection inspection;
   private volatile boolean retiring;
+  // Only the log reads this, for the level of the exit line. [#retiring] also stops sends and
+  // restarts.
+  private final AtomicBoolean stopLogged = new AtomicBoolean();
   private volatile boolean terminal;
   private volatile boolean launchReturned;
   private volatile boolean startupExpired;
@@ -142,6 +147,33 @@ final class ServeTransport implements SiteSuccession.Member {
   @Override
   public boolean closing() {
     return retiring || terminal;
+  }
+
+  /// Logs why Studio is about to end the process, unless the log already says why it ends.
+  ///
+  /// @param failure one whose message holds no more than a path and the system's reason, or a trace
+  void logStop(String cause, @Nullable Throwable failure) {
+    if (retiring || !stopLogged.compareAndSet(false, true)) return;
+    var p = process;
+    var words =
+        "ending engine after "
+            + cause
+            + " generation="
+            + epoch
+            + " pid="
+            + (p == null ? "not started" : p.pid());
+    if (failure == null) StudioDiagnostics.warn(words);
+    else StudioDiagnostics.warn(words, failure);
+  }
+
+  /// Notes that another line says why Studio ends the process.
+  void stopLogged() {
+    stopLogged.set(true);
+  }
+
+  /// Whether the end of the process is Studio's doing and the log says why.
+  boolean endedByStudio() {
+    return retiring || stopLogged.get();
   }
 
   /// Whether the connection was closed, replaced or broken, and takes only its shutdown now.
@@ -471,7 +503,22 @@ final class ServeTransport implements SiteSuccession.Member {
       var written = out.written();
       if (written != null) written.complete(null);
     } catch (IOException e) {
+      // A process that is gone broke the pipe itself, and its exit line says how it ended.
+      if (stillRunning(p)) logStop("write failure", e);
       kill(p);
+    }
+  }
+
+  private static final long EXIT_GRACE_MILLIS = 500;
+
+  /// A process that crashes closes its pipes a moment before Java has its exit status. Waiting that
+  /// long keeps such a crash from being logged as a stop of Studio's.
+  static boolean stillRunning(Process p) {
+    try {
+      return !p.waitFor(EXIT_GRACE_MILLIS, TimeUnit.MILLISECONDS);
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      return p.isAlive();
     }
   }
 

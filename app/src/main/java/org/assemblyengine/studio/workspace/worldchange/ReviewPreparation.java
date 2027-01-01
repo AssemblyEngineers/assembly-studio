@@ -155,6 +155,7 @@ final class ReviewPreparation {
   }
 
   private static Failed failure(@Nullable Throwable problem, MutationReview.Mode mode) {
+    MutationReview.logRefusal(mode, problem);
     // A refusal and a review failure are always made with their words.
     if (problem instanceof SiteRefusal refused)
       return new Failed(Objects.requireNonNull(refused.getMessage()), null);

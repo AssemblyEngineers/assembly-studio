@@ -21,6 +21,7 @@ import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.artifacts.MutationArtifactInspection;
 import org.assemblyengine.studio.artifacts.OwnershipIndexInspection;
 import org.assemblyengine.studio.artifacts.ReceiptStoreInspection;
+import org.assemblyengine.studio.diagnostics.CapturedLog;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -311,6 +312,13 @@ class MutationReviewTest {
               MutationReview.ReviewException.class, () -> capture(site, exe, config, mode));
       assertEquals(MutationReview.Failure.INVALID_CONFIGURATION, refused.reason());
       assertFalse(refused.getMessage().contains("privateKey"));
+      var log = new CapturedLog();
+      MutationReview.logRefusal(mode, refused);
+      var entries = log.from(CommandLog.class);
+      assertEquals(1, entries.size(), entries::toString);
+      assertTrue(
+          entries.getFirst().endsWith("ae rollback was refused by Studio: INVALID_CONFIGURATION"),
+          entries::toString);
     }
     Files.writeString(config, template.formatted(1235, false));
     assertDoesNotThrow(() -> capture(site, exe, config, MutationReview.Mode.ROLLBACK));

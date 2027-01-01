@@ -1,6 +1,7 @@
 package org.assemblyengine.studio.lsp;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.ByteArrayInputStream;
@@ -67,6 +68,41 @@ class EngineOutputTest {
     log.await("engine stderr generation=2 current line");
     log.await("engine stderr generation=2 current, cut off");
     assertEquals(List.of("current line", "current, cut off"), output.lines(2));
+  }
+
+  /// The screen's cut falls inside the host name, which the log must still know as a server.
+  @Test
+  void aServerNameAtTheScreensCutIsStillMaskedInTheLog() throws Exception {
+    var output = new EngineOutput();
+    output.begin(1);
+    var log = new CapturedLog();
+    var before = "x".repeat(EngineOutput.LINE_LENGTH - 10) + " ";
+    output.read(stream(before + "play.example.org:25565 refused\n"), 1);
+
+    log.await("[server] refused");
+    var text = log.text();
+    assertFalse(text.contains("play.ex"), () -> text);
+    assertEquals(EngineOutput.LINE_LENGTH, output.lines(1).getFirst().length());
+  }
+
+  @Test
+  void aLineTooLongForTheLogIsCutBetweenWords() throws Exception {
+    var output = new EngineOutput();
+    output.begin(1);
+    var log = new CapturedLog();
+    var before = "x".repeat(EngineOutput.LOGGED_LENGTH - 9) + " ";
+    output.read(stream(before + "play.example.org:25565 refused\n"), 1);
+    // A word that ends where the line is cut is whole, and stays.
+    var whole = "y".repeat(EngineOutput.LOGGED_LENGTH - 5) + " last";
+    output.read(stream(whole + " dropped\n"), 1);
+    output.read(stream("z".repeat(3 * EngineOutput.LOGGED_LENGTH)), 1);
+
+    log.await("engine stderr generation=1 [cut]");
+    var text = log.text();
+    assertTrue(text.contains("x [cut]"), () -> text);
+    assertFalse(text.contains("play."), () -> text);
+    assertTrue(text.contains("y last [cut]"), () -> text);
+    assertFalse(text.contains("zzz"), () -> text);
   }
 
   private static ByteArrayInputStream stream(String text) {

@@ -30,10 +30,14 @@ public final class FormatRewrite {
     if (SwingUtilities.isEventDispatchThread())
       return invalid("run must not execute on the event dispatch thread.");
     if (invocation == null) return invalid("Choose a command before running.");
-    if (!ARGUMENTS.equals(invocation.arguments()))
-      return invalid("arguments must be exactly --json fmt.");
-    String invalid = CommandSupport.validatePaths(invocation);
-    if (invalid != null) return invalid(invalid);
+    String invalid =
+        ARGUMENTS.equals(invocation.arguments())
+            ? CommandSupport.validatePaths(invocation)
+            : "arguments must be exactly --json fmt.";
+    if (invalid != null) {
+      CommandLog.refused(invocation, invalid);
+      return invalid(invalid);
+    }
     return report(runner.run(invocation));
   }
 
