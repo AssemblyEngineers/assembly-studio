@@ -4,9 +4,9 @@
 The app needs nothing else on the Mac. It holds Studio, a packaged `ae` for Apple silicon, and the
 Java runtime from that package, which Studio runs on as well.
 
-    tools/macos-app/package.py --engine ae-0.5.0-macos-arm64.tar.gz
+    tools/macos-app/package.py --engine ae-0.6.0-macos-arm64.tar.gz
         an app for this Mac, to try the packaging
-    tools/macos-app/package.py --engine ae-0.5.0-macos-arm64.tar.gz \\
+    tools/macos-app/package.py --engine ae-0.6.0-macos-arm64.tar.gz \\
         --sign "Developer ID Application" --notarize assembly-studio
         an app and a disk image that open on any Mac
 

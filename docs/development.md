@@ -5,8 +5,9 @@
 From the repository root, run `./launch` and choose **Open sample** in Welcome. Explore the
 pavilion in 3D and Top, and inspect its elements beside their source. The preview uses recorded
 Engine data and stays fixed as you edit. Saved edits live in a temporary copy until you quit.
-You can also open a world of your own, which is a folder with a `world.ae` file. A site from
-Studio 0.5 has to be converted first, with **Convert site…** in the File menu.
+You can also open a world of your own, which is a folder with a `world.ae` file. That needs `ae`
+0.6.0 or later, and the next paragraphs say how Studio gets it. A site from Studio 0.5 still opens,
+but convert it with **Convert site…** in the File menu before you plan or apply.
 
 ```sh
 ./launch
@@ -17,7 +18,7 @@ The Gradle wrapper builds the app and uses a Java 25 toolchain. To replay record
 named folder, use `./launch --demo-site demo/sites/neotrains-east`. The packaged 3D preview currently
 includes native libraries for macOS on Apple silicon.
 
-For live checks and commands, choose a runnable `ae` executable in **Settings > Engine**, or use `./studio --site /path/to/world` to install the pinned Engine before launching. The installer uses Git, Python 3 and an [Assembly Engine](https://github.com/AssemblyEngineers/assembly-engine) checkout named `assembly-engine` beside this one. Set `AE_ENGINE_CHECKOUT` to select a different checkout. The installed runtime goes under `~/.config/assembly-studio/runtimes/`. Studio also discovers `ae` on `PATH`.
+To open a world, and for live checks and commands, choose a runnable `ae` executable in **Settings > Engine**, or use `./studio --site /path/to/world` to install the pinned Engine before launching. The installer uses Git, Python 3 and an [Assembly Engine](https://github.com/AssemblyEngineers/assembly-engine) checkout named `assembly-engine` beside this one. Set `AE_ENGINE_CHECKOUT` to select a different checkout. The installed runtime goes under `~/.config/assembly-studio/runtimes/`. Studio also discovers `ae` on `PATH`.
 
 New installations include the Vanilla 1.20.1 physics pack beside the launcher at `packs/vanilla-1.20.1/vanilla-1.20.1.jar`. The installer records SHA-256 hashes for the launcher, libraries and bundled pack and checks them before reusing that installation. Earlier installations use their saved module inventory.
 
