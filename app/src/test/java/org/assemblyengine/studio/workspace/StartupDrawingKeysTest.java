@@ -14,17 +14,14 @@ import java.awt.Window;
 import java.awt.event.KeyEvent;
 import java.nio.file.Path;
 import java.util.Arrays;
-import java.util.List;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
 import javax.swing.AbstractButton;
 import javax.swing.JDialog;
 import javax.swing.SwingUtilities;
-import org.assemblyengine.studio.EarthworksSite;
 import org.assemblyengine.studio.StartupFocusBridge;
 import org.assemblyengine.studio.WorkspaceTestSupport;
 import org.assemblyengine.studio.serve.Point;
-import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.view3d.ViewMode;
@@ -37,7 +34,7 @@ class StartupDrawingKeysTest {
 
   @Test
   void drawingStartedWhileAnotherWindowHasFocusReceivesKeysAfterActivation() throws Exception {
-    var restored = restoredPreferences();
+    var restored = EarthworksWorkspaceFixture.restoredPreferences(temporary);
     try {
       SwingUtilities.invokeAndWait(() -> {
         StudioTheme.install(Theme.DARK);
@@ -59,27 +56,17 @@ class StartupDrawingKeysTest {
     }
   }
 
-  private StudioPreferences restoredPreferences() throws Exception {
-    var fixture = EarthworksSite.copyRequiredTo(temporary.resolve("site"));
-    var site = fixture.site();
-    var state = temporary.resolve("state");
-    var preferences = fixture.preferences(state);
-    preferences.rememberOpenSites(List.of(new StudioPreferences.RecentSite(site, null, false)));
-    preferences.flushWrites().get(5, TimeUnit.SECONDS);
-    return StudioPreferences.deferred(state.resolve("preferences.properties"));
-  }
-
   private static WorkspaceView readyWorkspace(WorkspaceFrame frame) throws Exception {
     var view = onEdt(() -> (WorkspaceView) frame.getContentPane());
     WorkspaceTestSupport.awaitLoaded(view);
     onEdt(view::extensionSession).ready().get(15, TimeUnit.SECONDS);
     SwingUtilities.invokeAndWait(() -> {
-      view.editorPanel().open(Path.of("grade.ae"), 1, 1);
+      view.editorPanel().open(EarthworksWorkspaceFixture.WORLD_DESIGN, 1, 1);
       view.view3dPane().setMode(ViewMode.PLAN);
     });
     await(
         () -> {
-          view.reveal("grade");
+          view.reveal("bay.grade");
           var add = addArea(view);
           return add != null && add.isEnabled();
         },

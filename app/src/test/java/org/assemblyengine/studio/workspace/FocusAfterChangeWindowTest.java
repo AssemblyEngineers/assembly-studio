@@ -13,7 +13,6 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.List;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
 import java.util.function.Predicate;
@@ -21,7 +20,6 @@ import javax.swing.AbstractButton;
 import javax.swing.JDialog;
 import javax.swing.JTextField;
 import javax.swing.SwingUtilities;
-import org.assemblyengine.studio.EarthworksSite;
 import org.assemblyengine.studio.StartupFocusBridge;
 import org.assemblyengine.studio.WorkspaceTestSupport;
 import org.assemblyengine.studio.settings.StudioPreferences;
@@ -52,14 +50,14 @@ class FocusAfterChangeWindowTest {
   })
   void returnInAnInspectorFieldKeepsFocusInThatSetting(String name, String typed, String written)
       throws Exception {
-    var view = open(restoredPreferences());
+    var view = open(EarthworksWorkspaceFixture.restoredPreferences(temporary));
     SwingUtilities.invokeAndWait(() -> {
-      view.editorPanel().open(Path.of("grade.ae"), 1, 1);
+      view.editorPanel().open(EarthworksWorkspaceFixture.WORLD_DESIGN, 1, 1);
       view.dockHost().showPane("inspector");
     });
     await(
         () -> {
-          view.reveal("grade");
+          view.reveal("bay.grade");
           return named(view.elementInspector(), name) instanceof JTextField field
               && field.isEnabled()
               && field.isEditable();
@@ -83,9 +81,10 @@ class FocusAfterChangeWindowTest {
   /// that opened takes focus in its place.
   @Test
   void finishingCreatePlanFromTheToolbarFocusesThePlan() throws Exception {
-    var view = open(restoredPreferences());
+    var view = open(EarthworksWorkspaceFixture.restoredPreferences(temporary));
     var frame = onEdt(FocusAfterChangeWindowTest::frame);
-    SwingUtilities.invokeAndWait(() -> view.editorPanel().open(Path.of("grade.ae"), 1, 1));
+    SwingUtilities.invokeAndWait(
+        () -> view.editorPanel().open(EarthworksWorkspaceFixture.WORLD_DESIGN, 1, 1));
     await(() -> view.unavailableReason("plan.again") == null, "Create plan available");
     String step = "workspacePlanAgain";
     await(
@@ -113,7 +112,7 @@ class FocusAfterChangeWindowTest {
   /// it when it opened.
   @Test
   void answeringExtensionConsentReturnsFocusToTheEditor() throws Exception {
-    var restored = restoredPreferences();
+    var restored = EarthworksWorkspaceFixture.restoredPreferences(temporary);
     try (var decisions = Files.list(temporary.resolve("state/extension-consent"))) {
       for (var decision : decisions.toList()) Files.delete(decision);
     }
@@ -171,16 +170,6 @@ class FocusAfterChangeWindowTest {
       if (owner == null || SITE_BUTTON.equals(owner.getName()) || !expected.test(owner))
         throw new AssertionError("Focus is not in " + where + ". It went " + seen);
     });
-  }
-
-  private StudioPreferences restoredPreferences() throws Exception {
-    var fixture = EarthworksSite.copyRequiredTo(temporary.resolve("site"));
-    var site = fixture.site();
-    var state = temporary.resolve("state");
-    var preferences = fixture.preferences(state);
-    preferences.rememberOpenSites(List.of(new StudioPreferences.RecentSite(site, null, false)));
-    preferences.flushWrites().get(5, TimeUnit.SECONDS);
-    return StudioPreferences.deferred(state.resolve("preferences.properties"));
   }
 
   private static String focusName() {

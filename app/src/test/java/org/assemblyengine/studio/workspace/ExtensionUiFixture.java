@@ -87,20 +87,34 @@ public final class ExtensionUiFixture {
   }
 
   static Open openWorldSite(Path site, Path state, Theme theme, Path engine) throws Exception {
+    return openWorld(
+        site,
+        state,
+        theme,
+        engine,
+        WorkspacePrompts.DIALOGS,
+        WorkspaceDeliveries.IMMEDIATE);
+  }
+
+  static Open openWorld(Path site, Path state, Theme theme, Path engine, StandIns standIns)
+      throws Exception {
+    return openWorld(site, state, theme, engine, standIns.prompts(), standIns.deliveries());
+  }
+
+  private static Open openWorld(
+      Path site,
+      Path state,
+      Theme theme,
+      Path engine,
+      WorkspacePrompts prompts,
+      WorkspaceDeliveries deliveries)
+      throws Exception {
     rememberConsent(site, state);
     WorldServeFixture.convert(engine, site);
     var model = DemoSite.openWorld(WorldServeFixture.scope(engine, site).inspection());
     var preferences = new StudioPreferences(state.resolve("preferences.properties"));
     preferences.setEnginePath(engine);
-    var open =
-        startSite(
-            model,
-            preferences,
-            theme,
-            engine,
-            WorkspacePrompts.DIALOGS,
-            WorkspaceDeliveries.IMMEDIATE);
-    return awaitModules(open);
+    return awaitModules(startSite(model, preferences, theme, engine, prompts, deliveries));
   }
 
   /// Opens a window on a site the test has prepared, which it trusts, and waits for its modules.

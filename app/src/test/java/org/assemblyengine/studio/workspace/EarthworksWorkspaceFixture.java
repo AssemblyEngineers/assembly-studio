@@ -6,6 +6,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.List;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.function.UnaryOperator;
@@ -22,6 +23,7 @@ import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.workspace.editor.SessionOperations;
+import org.assemblyengine.studio.workspace.site.SiteMemory;
 
 /// Gives each scenario its own site and consent while using the pinned engine with local inputs.
 record EarthworksWorkspaceFixture(EarthworksSite fixture, StudioPreferences preferences) {
@@ -35,6 +37,21 @@ record EarthworksWorkspaceFixture(EarthworksSite fixture, StudioPreferences pref
   static EarthworksWorkspaceFixture copyTo(Path site, Path state) throws IOException {
     var fixture = EarthworksSite.copyTo(site);
     return new EarthworksWorkspaceFixture(fixture, fixture.preferences(state));
+  }
+
+  /// Restore a world whose conversion notice was seen in the previous session.
+  static StudioPreferences restoredPreferences(Path temporary) throws Exception {
+    var fixture = EarthworksSite.copyRequiredTo(temporary.resolve("site"));
+    var state = temporary.resolve("state");
+    var preferences = fixture.preferences(state);
+    var root = WorldServeFixture.convert(fixture.engine(), fixture.site());
+    var scope = WorldServeFixture.scope(fixture.engine(), root);
+    SiteMemory.prepare(preferences.siteStatesDirectory(), scope)
+        .store()
+        .rememberConversionNotice(scope.inspection().format());
+    preferences.rememberOpenSites(List.of(new StudioPreferences.RecentSite(root, null, false)));
+    preferences.flushWrites().get(5, TimeUnit.SECONDS);
+    return StudioPreferences.deferred(state.resolve("preferences.properties"));
   }
 
   /// Copy the original layout for setup edits, then convert it before reading world files.

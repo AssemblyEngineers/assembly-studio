@@ -26,7 +26,6 @@ import javax.swing.JList;
 import javax.swing.JTextField;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.LinkSite;
-import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.ui.kit.DataFileField;
@@ -35,7 +34,7 @@ import org.junit.jupiter.api.io.TempDir;
 
 /// A kit setting of the test extension in the window, against the engine Studio is pinned to.
 class KitSettingWindowTest {
-  private static final Path DESIGN = Path.of("deck.ae");
+  private static final Path DESIGN = Path.of("bay/deck.ae");
   private static final String YARD =
       """
       kit yard {
@@ -71,7 +70,7 @@ class KitSettingWindowTest {
       until(
           "the deck's kit setting",
           () -> {
-            view.reveal("yard_deck");
+            view.reveal("bay.yard_deck");
             return named(view, "field-kit") != null;
           });
       until("the default kit", () -> note(view).equals("Default kit plain"));
@@ -191,12 +190,9 @@ class KitSettingWindowTest {
         YARD.replace("kit yard", "kit other"));
     Files.writeString(
         Files.createDirectories(site.resolve("data/tables")).resolve("rows.csv"), "a\n");
-    Files.writeString(site.resolve(DESIGN), "test_deck yard_deck {\n}\n");
-    var state = temporary.resolve("state");
-    var preferences = new StudioPreferences(state.resolve("preferences.properties"));
-    preferences.setEnginePath(ae);
-    ExtensionUiFixture.rememberConsent(site, state);
-    return ExtensionUiFixture.openSite(site, preferences, Theme.DARK, ae, new StandIns());
+    Files.writeString(site.resolve(DESIGN.getFileName()), "test_deck yard_deck {\n}\n");
+    return ExtensionUiFixture.openWorld(
+        site, temporary.resolve("state"), Theme.DARK, ae, new StandIns());
   }
 
   private static JFrame show(WorkspaceView view) throws Exception {
