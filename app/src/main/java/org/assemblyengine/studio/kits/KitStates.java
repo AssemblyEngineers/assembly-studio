@@ -203,7 +203,7 @@ final class KitStates {
   /// Ends a question that could not be put at all. Left waiting, the preview would never ask again.
   private void notAsked(Throwable failure) {
     waiting = false;
-    StudioDiagnostics.record("kit question not asked error=" + failure.getClass().getSimpleName());
+    StudioDiagnostics.warn("kit question not asked error=" + failure.getClass().getSimpleName());
     settle(
         null,
         (failure instanceof OutOfMemoryError

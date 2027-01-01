@@ -38,16 +38,19 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import org.assemblyengine.studio.diagnostics.TraceOnly;
 import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.lifecycle.ChildProcesses;
 import org.jspecify.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /// One ACP process and connection. Closing supersedes all its requests; a new session supersedes
 /// the earlier session. Pipe I/O runs on background threads, and the protocol reader accepts
 /// lifecycle changes before dispatching updates or completing requests elsewhere. There is no
 /// automatic restart: a crash must not silently repeat a turn or permission decision.
 public final class AgentClient implements AutoCloseable {
-  private static final System.Logger LOG = System.getLogger(AgentClient.class.getName());
+  private static final Logger LOG = LoggerFactory.getLogger(AgentClient.class);
   private static final int MAX_LINE = 8 * 1024 * 1024;
   private static final int QUEUE_LIMIT = 1024;
 
@@ -406,12 +409,8 @@ public final class AgentClient implements AutoCloseable {
         listener.accept(update);
       } catch (RuntimeException failed) {
         // One disposed view must not stop other listeners. The message can quote what the agent
-        // said, so only where the failure happened is recorded.
-        LOG.log(
-            System.Logger.Level.WARNING,
-            "An agent update listener failed: {0} at {1}",
-            failed.getClass().getName(),
-            failed.getStackTrace().length == 0 ? "unknown" : failed.getStackTrace()[0]);
+        // said, so the message is left out.
+        LOG.warn("An agent update listener failed", TraceOnly.of(failed));
       }
     }
   }

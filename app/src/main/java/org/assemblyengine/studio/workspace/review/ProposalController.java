@@ -43,6 +43,7 @@ import org.assemblyengine.studio.contracts.NewerWorld;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.diagnostics.StudioDiagnostics;
 import org.assemblyengine.studio.diagnostics.StudioDiagnostics.Interaction;
+import org.assemblyengine.studio.diagnostics.TraceOnly;
 import org.assemblyengine.studio.diff.DiffView;
 import org.assemblyengine.studio.documents.ReviewDraft;
 import org.assemblyengine.studio.documents.WorkspaceEditApplier;
@@ -90,6 +91,8 @@ import org.assemblyengine.studio.workspace.review.ReviewDecisions.UndoKeep;
 import org.assemblyengine.studio.workspace.site.ElementSelection;
 import org.assemblyengine.studio.workspace.site.SiteScope;
 import org.jspecify.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /// The proposal of one workspace window: starting a turn, reviewing what it changed, and ending the
 /// review by accepting, sending back or rejecting.
@@ -107,7 +110,7 @@ import org.jspecify.annotations.Nullable;
 /// checkpoint through [#prepareAgentTurn] until [#finishAgentTurn] has inspected the disk.
 public final class ProposalController
     implements AutoCloseable, ReviewIntake, AgentReview, StaleSolves {
-  private static final System.Logger LOG = System.getLogger(ProposalController.class.getName());
+  private static final Logger LOG = LoggerFactory.getLogger(ProposalController.class);
   public static final String SAVE_CHECKPOINT = "checkpoint.save";
   public static final String REVIEW = "proposal.review";
   static final String REFRESH = "proposal.refresh";
@@ -1212,10 +1215,7 @@ public final class ProposalController
     try {
       update.run();
     } catch (RuntimeException failure) {
-      LOG.log(
-          System.Logger.Level.WARNING,
-          "Proposal presentation failed; lifecycle continues",
-          failure);
+      LOG.warn("Proposal presentation failed; lifecycle continues", TraceOnly.of(failure));
     }
   }
 

@@ -41,6 +41,21 @@ class StudioLogTest {
   }
 
   @Test
+  void aSlowDispatchStaysOutOfTheLogAndAFreezeIsInIt() throws Exception {
+    var ended = run(Map.of(), java("stalls"));
+
+    assertEquals(0, ended.exit(), ended.errors());
+    var log = log();
+    for (var text : List.of("EDT blocked ", "EDT recovered after ")) {
+      assertTrue(
+          log.lines().anyMatch(line -> line.contains(" WARN ") && line.contains(text)),
+          () -> text + " is missing in " + log);
+    }
+    assertTrue(log.contains("Studio launch pid="), log);
+    assertFalse(log.contains("blocksOver16ms"), log);
+  }
+
+  @Test
   @EnabledOnOs(OS.MAC)
   void whatAStudioFromTheMacLauncherPrintsIsOnlyInTheLogAndMasked() throws Exception {
     // The launcher's own file is in it.

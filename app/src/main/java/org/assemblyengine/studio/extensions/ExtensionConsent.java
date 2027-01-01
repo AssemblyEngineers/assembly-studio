@@ -26,8 +26,10 @@ import java.util.function.Consumer;
 import java.util.function.Supplier;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.api.Registration;
+import org.assemblyengine.studio.diagnostics.TraceOnly;
 import org.assemblyengine.studio.json.Json;
 import org.jspecify.annotations.Nullable;
+import org.slf4j.LoggerFactory;
 
 /// Owns saved permissions and in-flight load decisions across sites using the same preferences.
 final class ExtensionConsent {
@@ -234,8 +236,8 @@ final class ExtensionConsent {
       } catch (Throwable failure) {
         if (settle(offer)) reply.completeExceptionally(failure);
         else
-          System.getLogger(ExtensionConsent.class.getName())
-              .log(System.Logger.Level.WARNING, "A settled extension question failed", failure);
+          LoggerFactory.getLogger(ExtensionConsent.class)
+              .warn("A settled extension question failed", TraceOnly.of(failure));
         return;
       }
       answer(offer, returned);

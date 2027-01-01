@@ -8,11 +8,13 @@ import java.util.concurrent.CompletionException;
 import java.util.function.UnaryOperator;
 import javax.swing.SwingUtilities;
 import javax.swing.Timer;
+import org.assemblyengine.studio.diagnostics.TraceOnly;
 import org.assemblyengine.studio.settings.SiteState;
 import org.assemblyengine.studio.settings.SiteStateStore;
 import org.assemblyengine.studio.ui.ProblemDetails;
 import org.assemblyengine.studio.ui.StatusBar;
 import org.jspecify.annotations.Nullable;
+import org.slf4j.LoggerFactory;
 
 /// One window's hold on its site's remembered state: what was saved when it opened, and the saving
 /// of what changes, a moment after it changes and once more when the window closes.
@@ -195,12 +197,8 @@ public final class SiteMemory {
     } catch (RuntimeException unreadable) {
       // A window that cannot say what it shows leaves the state as it was. The message can name
       // the site's files, so only where the failure happened is recorded.
-      System.getLogger(SiteMemory.class.getName())
-          .log(
-              System.Logger.Level.WARNING,
-              "Studio couldn’t read this window’s view settings: {0} at {1}",
-              unreadable.getClass().getName(),
-              unreadable.getStackTrace().length == 0 ? "unknown" : unreadable.getStackTrace()[0]);
+      LoggerFactory.getLogger(SiteMemory.class)
+          .warn("Studio couldn’t read this window’s view settings", TraceOnly.of(unreadable));
     }
   }
 
@@ -218,8 +216,7 @@ public final class SiteMemory {
     if (generation != saveGeneration) return;
     if (closed) {
       if (failure != null) {
-        System.getLogger(SiteMemory.class.getName())
-            .log(System.Logger.Level.WARNING, VIEW_NOT_SAVED, failure);
+        LoggerFactory.getLogger(SiteMemory.class).warn(VIEW_NOT_SAVED, failure);
       }
       return;
     }

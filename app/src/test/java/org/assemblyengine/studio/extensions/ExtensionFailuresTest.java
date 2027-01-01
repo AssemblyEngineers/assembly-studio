@@ -32,6 +32,7 @@ import javax.swing.JLabel;
 import javax.swing.JPanel;
 import javax.swing.SwingUtilities;
 import javax.tools.ToolProvider;
+import org.assemblyengine.studio.diagnostics.CapturedLog;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.Disclosure;
@@ -69,6 +70,26 @@ class ExtensionFailuresTest {
     assertEquals(
         "Action pave\njava.lang.NoSuchMethodError: fixture.Road.rightOfWay()",
         reports.getFirst().details());
+  }
+
+  @Test
+  void aFailureIsLoggedWithItsClassesAndFramesButNotWhatItSays() throws Exception {
+    var log = new CapturedLog();
+
+    ExtensionCalls.report(
+        BROKEN_ROADS,
+        "Action pave",
+        new IllegalStateException(
+            "made-up design text", new IOException("made-up server address")));
+
+    var logged = log.from(ExtensionCalls.class);
+    assertEquals(1, logged.size(), logged.toString());
+    var entry = logged.getFirst();
+    assertTrue(entry.contains(BROKEN_ROADS + ": Action pave"), entry);
+    assertTrue(entry.contains("java.lang.IllegalStateException"), entry);
+    assertTrue(entry.contains("Caused by: java.io.IOException"), entry);
+    assertTrue(entry.contains("at " + ExtensionFailuresTest.class.getName()), entry);
+    assertFalse(log.text().contains("made-up"), log.text());
   }
 
   @Test

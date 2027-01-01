@@ -22,7 +22,7 @@ public final class UnreadReply extends RuntimeException {
       try {
         return read.apply(reply);
       } catch (Error error) {
-        StudioDiagnostics.record(
+        StudioDiagnostics.warn(
             "engine reply unread method=" + method + " error=" + error.getClass().getSimpleName());
         throw new UnreadReply(error);
       }

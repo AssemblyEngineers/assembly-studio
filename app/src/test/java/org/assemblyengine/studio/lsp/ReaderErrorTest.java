@@ -1,6 +1,7 @@
 package org.assemblyengine.studio.lsp;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -19,6 +20,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BooleanSupplier;
 import org.assemblyengine.studio.ManualEngineTimer;
 import org.assemblyengine.studio.ThreadErrorGuard;
+import org.assemblyengine.studio.diagnostics.CapturedLog;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -59,15 +61,15 @@ class ReaderErrorTest {
     var asked = server.request("ae/test", Map.of());
     serve.next("ae/test");
 
-    try (var diagnostics = new CapturedDiagnostics()) {
-      serve.failRead(new OutOfMemoryError(THROWN));
+    var log = new CapturedLog();
+    serve.failRead(new OutOfMemoryError(THROWN));
 
-      assertEnded(asked, MEMORY);
-      diagnostics.await(
-          "engine read failed generation="
-              + server.connectionGeneration()
-              + " error=OutOfMemoryError");
-    }
+    assertEnded(asked, MEMORY);
+    log.await(
+        "engine read failed generation="
+            + server.connectionGeneration()
+            + " error=OutOfMemoryError");
+    assertFalse(log.text().contains(THROWN), "the log takes no message");
     assertTrue(
         server.exit().orElseThrow().stderr().stream().anyMatch(line -> line.contains(THROWN)));
   }
@@ -82,11 +84,10 @@ class ReaderErrorTest {
     server.restart();
     old.next("shutdown");
 
-    try (var diagnostics = new CapturedDiagnostics()) {
-      old.failRead(new OutOfMemoryError(THROWN));
-      // Still Studio's own error, so it is recorded though the connection was given up already.
-      diagnostics.await("engine read failed generation=" + replaced + " error=OutOfMemoryError");
-    }
+    var log = new CapturedLog();
+    old.failRead(new OutOfMemoryError(THROWN));
+    // Still Studio's own error, so it is recorded though the connection was given up already.
+    log.await("engine read failed generation=" + replaced + " error=OutOfMemoryError");
     old.exit(0);
     connect();
 
@@ -109,7 +110,7 @@ class ReaderErrorTest {
     serve.reply(serve.next("ae/elementCells"), Map.of());
 
     assertEnded(asked, FAILED);
-    assertTrue(cells.isDone());
+    assertEnds(cells);
   }
 
   /// Background readers have their own path for the same reply.
@@ -126,7 +127,7 @@ class ReaderErrorTest {
     serve.reply(serve.next("ae/elementCells"), Map.of());
 
     assertEnded(asked, FAILED);
-    assertTrue(cells.isDone());
+    assertEnds(cells);
   }
 
   /// The engine is asked for its elements as soon as it is ready, so a reply to that which Studio
@@ -208,7 +209,7 @@ class ReaderErrorTest {
     serve.reply(request, Map.of("generation", 1, "snapshot", selected));
 
     assertEnded(asked, FAILED);
-    assertTrue(chosen.isDone());
+    assertEnds(chosen);
   }
 
   /// The connection is gone, no other is started, and what the maintainer reads says why.
@@ -219,6 +220,12 @@ class ReaderErrorTest {
     assertEquals(LanguageServer.State.STOPPED, server.state());
     assertEquals(Optional.of(sentence), server.notice());
     assertNull(launched.poll());
+  }
+
+  /// Waits for the caller's future to end. The reader thread ends it only once it has logged the
+  /// error, which can be after the request that `assertEnded` waits for has failed.
+  private static void assertEnds(CompletableFuture<?> future) throws Exception {
+    future.handle((value, failure) -> value).get(WAIT.toNanos(), TimeUnit.NANOSECONDS);
   }
 
   /// Throws from the first change `when` holds for, once armed, as an `Error` in what handles a

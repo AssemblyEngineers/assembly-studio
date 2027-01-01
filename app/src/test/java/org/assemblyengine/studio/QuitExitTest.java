@@ -8,7 +8,6 @@ import static org.junit.jupiter.api.Assertions.fail;
 
 import java.awt.EventQueue;
 import java.awt.Window;
-import java.io.File;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.Arrays;
@@ -19,11 +18,13 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import org.assemblyengine.studio.actions.MenuBars;
+import org.assemblyengine.studio.diagnostics.LogFolderForTests;
 import org.assemblyengine.studio.lifecycle.ChildProcesses;
 import org.assemblyengine.studio.lifecycle.QuitCoordinator;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
@@ -196,27 +197,25 @@ class QuitExitTest {
   }
 
   @Test
-  void genuineExitEndsAnIdleNonDaemonWorkerAfterConfirmedCleanupTimesOut() throws Exception {
-    var classPath =
-        Path.of(QuitExitTest.class.getProtectionDomain().getCodeSource().getLocation().toURI())
-            + File.pathSeparator
-            + Path.of(
-                QuitCoordinator.class.getProtectionDomain().getCodeSource().getLocation().toURI());
+  void genuineExitEndsAnIdleNonDaemonWorkerAfterConfirmedCleanupTimesOut(@TempDir Path folder)
+      throws Exception {
     var process =
         new ProcessBuilder(
                 Path.of(System.getProperty("java.home"), "bin", "java").toString(),
                 "-Djava.awt.headless=true",
                 "-cp",
-                classPath,
-                ConfirmedExitFixture.class.getName())
+                System.getProperty("studio.test.classpath"),
+                ConfirmedExitFixture.class.getName(),
+                folder.toString())
             .redirectErrorStream(true)
             .start();
     try {
       assertTrue(process.waitFor(20, TimeUnit.SECONDS), "confirmed quit never exited");
-      var diagnostics = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
-      assertEquals(0, process.exitValue(), diagnostics);
-      assertTrue(diagnostics.contains("Confirmed window close failed"), diagnostics);
-      assertTrue(diagnostics.contains("Confirmed quit cleanup exceeded its deadline"), diagnostics);
+      var printed = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+      assertEquals(0, process.exitValue(), printed);
+      var log = LogFolderForTests.read(folder);
+      assertTrue(log.contains("Confirmed window close failed"), log);
+      assertTrue(log.contains("Confirmed quit cleanup exceeded its deadline"), log);
     } finally {
       process.destroyForcibly();
     }
@@ -315,6 +314,7 @@ class QuitExitTest {
     private ConfirmedExitFixture() {}
 
     public static void main(String[] arguments) throws Exception {
+      LogFolderForTests.start(Path.of(arguments[0]));
       var neverFinished = new CompletableFuture<Void>();
       Runtime.getRuntime()
           .addShutdownHook(new Thread(neverFinished::join, "blocked-child-cleanup-hook"));

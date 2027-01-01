@@ -6,9 +6,12 @@ import javax.swing.SwingUtilities;
 import javax.swing.Timer;
 import org.assemblyengine.studio.agent.AgentReply;
 import org.assemblyengine.studio.agent.AgentSaid;
+import org.assemblyengine.studio.diagnostics.TraceOnly;
 import org.assemblyengine.studio.ui.Markdown;
 import org.assemblyengine.studio.ui.MarkdownPane;
 import org.jspecify.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /// A reply that arrives in parts, laid out as Markdown. Owned by the EDT.
 ///
@@ -34,7 +37,7 @@ final class AgentMarkdown implements AutoCloseable {
 
   static final int LEAST_WAIT_MS = 40;
 
-  private static final System.Logger LOG = System.getLogger(AgentMarkdown.class.getName());
+  private static final Logger LOG = LoggerFactory.getLogger(AgentMarkdown.class);
 
   private final MarkdownPane pane;
   private final Consumer<String> markdown;
@@ -133,7 +136,7 @@ final class AgentMarkdown implements AutoCloseable {
         // Whatever this reply did to the reader, an overflowed stack included, it is still shown,
         // as the text it is. The rest of it is shown the same way, so the reader is not tried on
         // it again for every part. Nothing is wrong with the session, so the builder is not told.
-        LOG.log(System.Logger.Level.WARNING, "A reply is shown as plain text", unreadable);
+        LOG.warn("A reply is shown as plain text", TraceOnly.of(unreadable));
       }
     }
     if (plain && said.startsWith(shown)) pane.appendPlain(said.substring(shown.length()));

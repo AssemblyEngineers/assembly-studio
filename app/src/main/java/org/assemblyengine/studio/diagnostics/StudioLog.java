@@ -48,9 +48,9 @@ public final class StudioLog {
     return pid.equals(System.getenv(LAUNCHER_LOG_PID));
   }
 
-  /// Everything Java code prints goes through these two streams, including System.Logger and
-  /// libraries. Java's console handler keeps the stream it finds first, so this comes before any
-  /// other use of them.
+  /// Everything Java code prints goes through these two streams, including libraries and what the
+  /// JDK logs for itself. Java's console handler keeps the stream it finds first, so this comes
+  /// before any other use of them.
   private static void printIntoLog(Path folder) {
     System.err.println(
         "The log has started. What Studio prints from here on is in the newest studio-*.log in "

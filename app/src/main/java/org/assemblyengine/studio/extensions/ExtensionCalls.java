@@ -15,15 +15,18 @@ import javax.swing.JLabel;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.api.Registration;
 import org.assemblyengine.studio.diagnostics.StudioDiagnostics;
+import org.assemblyengine.studio.diagnostics.TraceOnly;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.ui.ProblemDetails;
 import org.assemblyengine.studio.ui.StudioPanel;
 import org.jspecify.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /// The single failure boundary for calls to in-process extension code. A report never escapes back
 /// into the dock, action dispatch or the listener that invoked the extension.
 public final class ExtensionCalls {
-  private static final System.Logger LOG = System.getLogger(ExtensionCalls.class.getName());
+  private static final Logger LOG = LoggerFactory.getLogger(ExtensionCalls.class);
   private static final ConcurrentHashMap<String, CopyOnWriteArrayList<Consumer<Notice>>> REPORTERS =
       new ConcurrentHashMap<>();
   private static final CopyOnWriteArrayList<ExtensionWatchdog.Identity> LOADED =
@@ -207,7 +210,7 @@ public final class ExtensionCalls {
               try {
                 listener.accept(notice);
               } catch (RuntimeException | LinkageError problem) {
-                LOG.log(System.Logger.Level.ERROR, "Extension failure reporting failed", problem);
+                LOG.error("Extension failure reporting failed", TraceOnly.of(problem));
               }
             }
           };
@@ -218,7 +221,7 @@ public final class ExtensionCalls {
 
   private static void log(String extension, String operation, Throwable failure) {
     if (failure instanceof VirtualMachineError fatal) throw fatal;
-    LOG.log(System.Logger.Level.ERROR, extension + ": " + operation, failure);
+    LOG.error("{}: {}", extension, operation, TraceOnly.of(failure));
   }
 
   public static String reason(Throwable failure) {

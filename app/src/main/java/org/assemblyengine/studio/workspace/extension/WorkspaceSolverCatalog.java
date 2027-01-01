@@ -5,6 +5,7 @@ import java.util.Objects;
 import java.util.concurrent.CompletionException;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.diagnostics.StudioDiagnostics;
+import org.assemblyengine.studio.diagnostics.TraceOnly;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.serve.JobClient;
 import org.assemblyengine.studio.serve.JobClient.Solver;
@@ -66,7 +67,7 @@ public final class WorkspaceSolverCatalog implements AutoCloseable {
       // A new check can start between the binding read and the request. Its next revision may
       // retry.
       failed = !(cause instanceof ServeError.ContentModified);
-      if (failed) StudioDiagnostics.record("Solve options could not load: " + cause);
+      if (failed) StudioDiagnostics.warn("Solve options could not load", TraceOnly.of(cause));
     }
     changed.run();
   }

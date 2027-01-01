@@ -52,12 +52,14 @@ import org.assemblyengine.studio.api.Viewport;
 import org.assemblyengine.studio.api.Workspace;
 import org.assemblyengine.studio.artifacts.WorldInspection;
 import org.assemblyengine.studio.contracts.SitePath;
+import org.assemblyengine.studio.diagnostics.TraceOnly;
 import org.assemblyengine.studio.extensions.ExtensionCalls.Notice;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.SolveStanding;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.ui.DialogScaffold;
 import org.jspecify.annotations.Nullable;
+import org.slf4j.LoggerFactory;
 
 /// Owns one module's contributions, subscriptions and background work for one site.
 public final class ModuleContext implements StudioContext {
@@ -1381,8 +1383,8 @@ public final class ModuleContext implements StudioContext {
   }
 
   private void report(Throwable failure) {
-    System.getLogger(ModuleContext.class.getName())
-        .log(System.Logger.Level.ERROR, componentId + ": extension update failed", failure);
+    LoggerFactory.getLogger(ModuleContext.class)
+        .error("{}: extension update failed", componentId, TraceOnly.of(failure));
     var reporter = reportFailure;
     if (reporter != null) {
       try {
@@ -1394,8 +1396,8 @@ public final class ModuleContext implements StudioContext {
                     + " couldn’t update Studio. Reopen the site to try again.",
                 ExtensionCalls.details(failure)));
       } catch (RuntimeException | LinkageError reportingFailure) {
-        System.getLogger(ModuleContext.class.getName())
-            .log(System.Logger.Level.WARNING, "Cannot report module failure", reportingFailure);
+        LoggerFactory.getLogger(ModuleContext.class)
+            .warn("Cannot report module failure", TraceOnly.of(reportingFailure));
       }
     }
   }

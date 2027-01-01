@@ -28,6 +28,7 @@ import org.assemblyengine.studio.extensions.ExtensionCalls.Notice;
 import org.assemblyengine.studio.extensions.ExtensionConsent.LoadDecision;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.jspecify.annotations.Nullable;
+import org.slf4j.LoggerFactory;
 
 /// Owns the consented Studio parts of one open site, separately from its language service. Disk
 /// verification runs in the background; module startup, shutdown and contributions use the EDT. A
@@ -897,9 +898,8 @@ public final class ExtensionSession implements AutoCloseable {
       try {
         watch.close();
       } catch (IOException failure) {
-        System.getLogger(ExtensionSession.class.getName())
-            .log(
-                System.Logger.Level.WARNING, "Could not close the extension lock watcher", failure);
+        LoggerFactory.getLogger(ExtensionSession.class)
+            .warn("Could not close the extension lock watcher", failure);
       }
     }
     ready.complete(null);

@@ -16,6 +16,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.regex.Pattern;
 import org.jspecify.annotations.Nullable;
+import org.slf4j.LoggerFactory;
 
 /// The `site.ae` of a site Studio creates, and the folder it lives in.
 ///
@@ -188,8 +189,8 @@ public final class SiteFile {
         try {
           watch.close();
         } catch (IOException failure) {
-          System.getLogger(SiteFile.class.getName())
-              .log(System.Logger.Level.WARNING, "Could not close the site folder handle.", failure);
+          LoggerFactory.getLogger(SiteFile.class)
+              .warn("Could not close the site folder handle.", failure);
         }
       }
     }

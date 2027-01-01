@@ -9,6 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.File;
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -28,6 +29,7 @@ import org.assemblyengine.studio.agent.AgentProtocol.Refusal;
 import org.assemblyengine.studio.agent.AgentProtocol.TextUpdate;
 import org.assemblyengine.studio.agent.AgentProtocol.ToolUpdate;
 import org.assemblyengine.studio.agent.AgentProtocol.Update;
+import org.assemblyengine.studio.diagnostics.CapturedLog;
 import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.lifecycle.ChildProcesses;
 import org.junit.jupiter.api.Test;
@@ -778,6 +780,54 @@ class AgentClientTest {
       assertEquals("replacement", config.sessionId());
       assertEquals("high", config.options().getFirst().currentValue());
       assertTrue(updates.isEmpty(), "what the replaced session says is not heard");
+    } finally {
+      children.stopAll();
+    }
+  }
+
+  @Test
+  void aFailedUpdateListenerIsLoggedWithoutWhatItSays() throws Exception {
+    var children = new ChildProcesses(ChildProcesses.Waits.DEFAULT);
+    var script =
+        miniOpening(
+            withOptions(THINKING),
+            Map.of(
+                "send",
+                Map.of(
+                    "jsonrpc",
+                    "2.0",
+                    "method",
+                    "session/update",
+                    "params",
+                    Map.of(
+                        "sessionId",
+                        "s",
+                        "update",
+                        Map.of(
+                            "sessionUpdate",
+                            "config_option_update",
+                            "configOptions",
+                            thinkingNow("high").get("configOptions"))))));
+    try (var client =
+        start(
+            script,
+            children,
+            request -> CompletableFuture.completedFuture(PermissionDecision.cancel()),
+            new AtomicReference<>())) {
+      client.initialize().get(5, TimeUnit.SECONDS);
+      client.subscribe(update -> {
+        throw new IllegalStateException(
+            "made-up agent words", new IOException("made-up design text"));
+      });
+      var log = new CapturedLog();
+      client.newSession().get(5, TimeUnit.SECONDS);
+
+      log.await("An agent update listener failed");
+      var logged = log.from(AgentClient.class).getFirst();
+      assertTrue(logged.contains("java.lang.IllegalStateException"), logged);
+      assertTrue(logged.contains("Caused by: java.io.IOException"), logged);
+      assertTrue(logged.contains("at " + AgentClientTest.class.getName()), logged);
+      assertFalse(log.text().contains("made-up"), log.text());
     } finally {
       children.stopAll();
     }

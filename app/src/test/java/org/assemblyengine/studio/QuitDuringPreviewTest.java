@@ -22,6 +22,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import org.assemblyengine.studio.actions.MenuBars;
+import org.assemblyengine.studio.diagnostics.LogFolderForTests;
 import org.assemblyengine.studio.diagnostics.StudioDiagnostics;
 import org.assemblyengine.studio.lifecycle.ChildProcesses;
 import org.assemblyengine.studio.lifecycle.QuitCoordinator;
@@ -43,6 +44,7 @@ class QuitDuringPreviewTest {
     try (var cleanup = new ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"))) {
       cleanup.setSoTimeout(60_000);
       var first = start(engine, cleanup.getLocalPort(), true);
+      var log = site.resolve("log-first");
       try (var lines = first.inputReader();
           var commands = first.outputWriter()) {
         awaitLine(lines, "preview pending");
@@ -77,11 +79,12 @@ class QuitDuringPreviewTest {
           } finally {
             second.destroyForcibly();
           }
-          var diagnostics = lines.lines().toList();
-          assertEquals(0, first.exitValue(), diagnostics.toString());
-          var approved = stamp(diagnostics, "quit approved");
-          var closed = stamp(diagnostics, "quit windows closed");
-          var finished = stamp(diagnostics, "quit cleanup complete");
+          var printed = lines.lines().toList();
+          assertEquals(0, first.exitValue(), printed.toString());
+          var logged = LogFolderForTests.read(log).lines().toList();
+          var approved = stamp(logged, "quit approved");
+          var closed = stamp(logged, "quit windows closed");
+          var finished = stamp(logged, "quit cleanup complete");
           var afterApproval = Duration.between(approved, exited);
           var afterWindows = Duration.between(closed, exited);
           System.out.println(
@@ -118,7 +121,7 @@ class QuitDuringPreviewTest {
 
   private static Instant stamp(List<String> lines, String marker) {
     return lines.stream()
-        .filter(line -> line.contains(" Studio " + marker))
+        .filter(line -> line.contains(StudioDiagnostics.class.getName() + ": " + marker))
         .map(line -> Instant.parse(line.substring(0, line.indexOf(' '))))
         .findFirst()
         .orElseThrow(() -> new AssertionError("Missing " + marker + ": " + lines));
@@ -148,11 +151,13 @@ class QuitDuringPreviewTest {
 
   public static final class Fixture {
     public static void main(String[] args) throws Exception {
-      StudioDiagnostics.start();
-      Runtime.getRuntime().addShutdownHook(new Thread(ChildProcesses.shared()::killAll));
       var root = Path.of(args[0]);
       var engine = Path.of(args[1]);
       var site = engine.getParent();
+      // The test reads the times of the quit from this log.
+      LogFolderForTests.start(Files.createDirectory(site.resolve("log-" + args[3])));
+      StudioDiagnostics.start();
+      Runtime.getRuntime().addShutdownHook(new Thread(ChildProcesses.shared()::killAll));
       var session = new LanguageServerSession();
       var ready = new CompletableFuture<Void>();
       Runnable stopListening =

@@ -79,7 +79,7 @@ final class SiteSuccession {
       if (p != null && !other.ended().isDone()) ChildProcesses.shared().killAsync(p);
     }
     if (!awaitEnded(earlier, KILL_WAIT))
-      StudioDiagnostics.record("engine closed engine did not end generation=" + epoch);
+      StudioDiagnostics.warn("engine closed engine did not end generation=" + epoch);
   }
 
   /// Waits up to `time` for every process closed or replaced, and their descendants, to end, and

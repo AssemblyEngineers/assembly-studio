@@ -58,6 +58,7 @@ import org.assemblyengine.studio.cli.WorldInspect;
 import org.assemblyengine.studio.contracts.NewerWorld;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.diagnostics.StudioDiagnostics;
+import org.assemblyengine.studio.diagnostics.TraceOnly;
 import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.lifecycle.QuitCoordinator;
 import org.assemblyengine.studio.settings.StudioPreferences;
@@ -482,6 +483,7 @@ public final class Screens {
         new TimerTask() {
           @Override
           public void run() {
+            // Stays printed. Halting runs no shutdown hook, so nothing waits for the log.
             Thread.ofVirtual()
                 .start(() ->
                     System.err.println(
@@ -497,15 +499,11 @@ public final class Screens {
       SwingUtilities.invokeAndWait(() -> {});
     } catch (InterruptedException interrupted) {
       Thread.currentThread().interrupt();
-      StudioDiagnostics.record("quit event queue drain interrupted");
+      StudioDiagnostics.warn("quit event queue drain interrupted");
     } catch (InvocationTargetException failure) {
-      StudioDiagnostics.record("quit event queue drain failed: " + failure);
+      StudioDiagnostics.warn("quit event queue drain failed", TraceOnly.of(failure));
     }
-    // The regular diagnostics writer is asynchronous and may not run before JVM shutdown.
-    System.err.println(
-        Instant.now()
-            + " Studio quit initiating process exit pid="
-            + ProcessHandle.current().pid());
+    StudioDiagnostics.record("quit initiating process exit pid=" + ProcessHandle.current().pid());
     try {
       completed.run();
     } finally {
@@ -927,7 +925,7 @@ public final class Screens {
     }
 
     private void readFailed(Throwable failure) {
-      StudioDiagnostics.record("site open failed type=" + failure.getClass().getSimpleName());
+      StudioDiagnostics.warn("site open failed type=" + failure.getClass().getSimpleName());
       loading.dismiss();
       if (selection.example()
           && previous != null

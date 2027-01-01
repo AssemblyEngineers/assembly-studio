@@ -46,7 +46,7 @@ final class ReopenAfterQuit {
         var helper = waitAndOpen(pid, "/usr/bin/open", MacApp.current()).start();
         StudioDiagnostics.record("reopen handed off by pid=" + pid + " helper=" + helper.pid());
       } catch (IOException failure) {
-        StudioDiagnostics.record("reopen handoff failed for pid=" + pid + ": " + failure);
+        StudioDiagnostics.warn("reopen handoff failed for pid=" + pid + ": " + failure);
       }
     });
   }

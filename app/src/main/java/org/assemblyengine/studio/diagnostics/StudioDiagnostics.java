@@ -3,19 +3,18 @@ package org.assemblyengine.studio.diagnostics;
 import java.awt.GraphicsConfiguration;
 import java.awt.Toolkit;
 import java.lang.management.ManagementFactory;
-import java.time.Instant;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
-import java.util.concurrent.locks.LockSupport;
 import java.util.function.Predicate;
 import org.jspecify.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
-/// Diagnostics must not make a caller wait for a console, a pipe, or a filesystem.
+/// What Studio records about its own run: the launch, the steps it reached and the times the window
+/// was held. The log writer takes each line on a thread of its own, so no caller waits for a file.
 public final class StudioDiagnostics {
   private record Stage(String name, long start) {}
 
@@ -33,10 +32,8 @@ public final class StudioDiagnostics {
 
   private static @Nullable EdtLatency latency;
 
+  private static final Logger LOG = LoggerFactory.getLogger(StudioDiagnostics.class);
   private static final long START = System.nanoTime();
-  private static final ConcurrentLinkedQueue<String> REPORTS = new ConcurrentLinkedQueue<>();
-  private static final AtomicInteger QUEUED = new AtomicInteger();
-  private static volatile @Nullable Thread logger;
   private static final AtomicBoolean RUNNING = new AtomicBoolean();
   private static final AtomicReference<Stage> STAGE =
       new AtomicReference<>(new Stage("entry", START));
@@ -53,35 +50,16 @@ public final class StudioDiagnostics {
 
   public static void start() {
     if (!RUNNING.compareAndSet(false, true)) return;
-    logger =
-        Thread.ofPlatform()
-            .daemon()
-            .name("studio-diagnostics-log")
-            .start(() -> {
-              var process = ProcessHandle.current();
-              System.err.println(
-                  Instant.now()
-                      + " Studio launch pid="
-                      + process.pid()
-                      + " java="
-                      + process.info().command().orElse("unavailable")
-                      + " version="
-                      + Runtime.version()
-                      + " options="
-                      + ManagementFactory.getRuntimeMXBean().getInputArguments().stream()
-                          .map(StudioDiagnostics::safeOption)
-                          .toList()
-                      + " java2d=pending stage=entry");
-              for (; ; ) {
-                var next = REPORTS.poll();
-                if (next != null) {
-                  QUEUED.decrementAndGet();
-                  System.err.println(next);
-                } else LockSupport.park();
-              }
-            });
-    LockSupport.unpark(logger);
-    new StallWatchdog(StudioDiagnostics::record).start();
+    var process = ProcessHandle.current();
+    LOG.info(
+        "Studio launch pid={} java={} version={} options={} java2d=pending stage=entry",
+        process.pid(),
+        process.info().command().orElse("unavailable"),
+        Runtime.version(),
+        ManagementFactory.getRuntimeMXBean().getInputArguments().stream()
+            .map(StudioDiagnostics::safeOption)
+            .toList());
+    new StallWatchdog(StudioDiagnostics::warn).start();
   }
 
   /// Installs the dispatch meter on the event thread, before the first window opens.
@@ -101,7 +79,8 @@ public final class StudioDiagnostics {
 
   static EdtLatency edtLatency() {
     if (latency == null) {
-      latency = new EdtLatency(StudioDiagnostics::record, System::nanoTime);
+      // A slow window is a measurement, not a fault, so the normal log leaves it out.
+      latency = new EdtLatency(message -> LOG.debug("{}", message), System::nanoTime);
       Toolkit.getDefaultToolkit().getSystemEventQueue().push(latency);
     }
     return latency;
@@ -140,14 +119,20 @@ public final class StudioDiagnostics {
     record("java2d=" + configuration.getClass().getName());
   }
 
+  /// A step Studio took. The words are logged as they are, so they must not hold a name or a text
+  /// that the log may not keep.
   public static void record(String message) {
-    if (!RUNNING.get()) return;
-    if (QUEUED.incrementAndGet() > 64) {
-      QUEUED.decrementAndGet();
-      return;
-    }
-    REPORTS.add(Instant.now() + " Studio " + message);
-    LockSupport.unpark(logger);
+    LOG.info("{}", message);
+  }
+
+  /// A record that reports a failure.
+  public static void warn(String message) {
+    LOG.warn("{}", message);
+  }
+
+  /// A failure with what threw it. Pass [TraceOnly] when its message may not be logged.
+  public static void warn(String message, Throwable failure) {
+    LOG.warn("{}", message, failure);
   }
 
   public static final class Activity implements AutoCloseable {

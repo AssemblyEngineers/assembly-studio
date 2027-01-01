@@ -18,11 +18,14 @@ import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.diagnostics.StudioDiagnostics;
+import org.assemblyengine.studio.diagnostics.TraceOnly;
 import org.jspecify.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /// Coordinates quit requests on the event dispatch thread.
 public final class QuitCoordinator {
-  private static final System.Logger LOG = System.getLogger(QuitCoordinator.class.getName());
+  private static final Logger LOG = LoggerFactory.getLogger(QuitCoordinator.class);
   static final long CLEANUP_TIMEOUT_MILLIS = 8_000;
 
   /// Schedules the post-confirmation deadline and returns its cancellation callback.
@@ -193,7 +196,7 @@ public final class QuitCoordinator {
     try {
       background.execute(() -> cleanUpAfterClose(request, completion::complete));
     } catch (RuntimeException | Error failure) {
-      LOG.log(System.Logger.Level.ERROR, "Could not start quit cleanup; continuing exit", failure);
+      LOG.error("Could not start quit cleanup; continuing exit", failure);
       completion.complete();
     }
   }
@@ -203,15 +206,13 @@ public final class QuitCoordinator {
       try {
         participant.close().commit().run();
       } catch (RuntimeException | Error failure) {
-        LOG.log(
-            System.Logger.Level.ERROR, "Confirmed window close failed; continuing quit", failure);
+        LOG.error("Confirmed window close failed; continuing quit", TraceOnly.of(failure));
       }
     }
     try {
       closeAuxiliaryWindows.run();
     } catch (RuntimeException | Error failure) {
-      LOG.log(
-          System.Logger.Level.ERROR, "Could not close auxiliary windows; continuing quit", failure);
+      LOG.error("Could not close auxiliary windows; continuing quit", TraceOnly.of(failure));
     }
     StudioDiagnostics.record("quit windows closed");
   }
@@ -236,7 +237,7 @@ public final class QuitCoordinator {
     try {
       stop.run();
     } catch (RuntimeException | Error failure) {
-      LOG.log(System.Logger.Level.ERROR, "Child shutdown failed; continuing quit", failure);
+      LOG.error("Child shutdown failed; continuing quit", TraceOnly.of(failure));
     }
   }
 
@@ -267,7 +268,7 @@ public final class QuitCoordinator {
     private void expire() {
       if (request.hardExit() != null) {
         try {
-          StudioDiagnostics.record("quit deadline expired");
+          StudioDiagnostics.warn("quit deadline expired");
           children.killAll();
         } finally {
           request.hardExit().run();
@@ -276,9 +277,7 @@ public final class QuitCoordinator {
       }
       if (!finished.compareAndSet(false, true)) return;
       cancelDeadline.get().run();
-      LOG.log(
-          System.Logger.Level.WARNING,
-          "Confirmed quit cleanup exceeded its deadline; completing exit");
+      LOG.warn("Confirmed quit cleanup exceeded its deadline; completing exit");
       request.completed().run();
     }
 
@@ -297,7 +296,7 @@ public final class QuitCoordinator {
     try {
       request.cleanup().accept(complete);
     } catch (RuntimeException | Error failure) {
-      LOG.log(System.Logger.Level.ERROR, "Final quit cleanup failed; continuing exit", failure);
+      LOG.error("Final quit cleanup failed; continuing exit", failure);
       complete.run();
     }
   }

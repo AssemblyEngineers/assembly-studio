@@ -100,7 +100,7 @@ public final class DurableFiles {
       steps().forceFolder(folder);
     } catch (IOException refused) {
       // The message can name the person's folders, so only the kind of failure is kept.
-      StudioDiagnostics.record(
+      StudioDiagnostics.warn(
           "folder flush failed after a rename: " + refused.getClass().getSimpleName());
     }
   }
