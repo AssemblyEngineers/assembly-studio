@@ -19,6 +19,7 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.IntStream;
@@ -55,7 +56,9 @@ import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.view3d.TileStreamer;
 import org.assemblyengine.studio.view3d.VertexLayout;
 import org.assemblyengine.studio.workspace.command.AssetArchiveStore;
-import org.assemblyengine.studio.workspace.command.CommandFixture;
+import org.assemblyengine.studio.workspace.command.CommandDefaults;
+import org.assemblyengine.studio.workspace.command.CommandForm;
+import org.assemblyengine.studio.workspace.command.CommandTestHooks;
 import org.assemblyengine.studio.workspace.command.FileBrowser;
 import org.assemblyengine.studio.workspace.command.LocalCommandPanel;
 import org.assemblyengine.studio.workspace.command.SiteArtifactReads;
@@ -94,7 +97,12 @@ class SceneArchiveIntegrationTest {
     preferences.setSiteTrust(root, true);
     preferences.setEnginePath(engine);
     WorldServeFixture.convert(engine, root);
-    var site = DemoSite.openWorld(WorldServeFixture.scope(engine, root).inspection());
+    var scope = WorldServeFixture.scope(engine, root);
+    var id = plan(Engine.of(engine), scope.inspection());
+    var defaults =
+        CommandTestHooks.loadDefaults(scope, preferences, null, null, Set.of(CommandForm.RENDER));
+    assertEquals(List.of(id), defaults.plans().ids());
+    var site = DemoSite.openWorld(scope.inspection());
     var session = (LanguageServerSession) site.lsp();
     var view =
         edt(() -> {
@@ -109,7 +117,7 @@ class SceneArchiveIntegrationTest {
           .get(30, TimeUnit.SECONDS);
       var store =
           AssetArchiveStore.forSite(preferences, root, site.world().orElseThrow().format().world());
-      verifyHandoff(view, root, store, archive, replacement);
+      verifyHandoff(view, defaults, store, archive, replacement);
     } finally {
       SwingUtilities.invokeAndWait(view::dispose);
     }
@@ -267,10 +275,14 @@ class SceneArchiveIntegrationTest {
   }
 
   private static void verifyHandoff(
-      WorkspaceView view, Path root, AssetArchiveStore store, Path archive, Path replacement)
+      WorkspaceView view,
+      CommandDefaults defaults,
+      AssetArchiveStore store,
+      Path archive,
+      Path replacement)
       throws Exception {
     var untextured = awaitWorld(view, false);
-    var panel = edt(() -> renderForm(view, root, replacement));
+    var panel = edt(() -> renderForm(view, defaults, replacement));
     try {
       SwingUtilities.invokeAndWait(() -> {
         BlockedButtons.assertInert(button(panel, "renderAllRun"));
@@ -282,43 +294,41 @@ class SceneArchiveIntegrationTest {
       assertTrue(untextured.isClosed());
       assertStoneInAtlas(textured);
       awaitEnabled(edt(() -> button(panel, "renderAllRun")));
-      assertReviewedArchive(panel, archive);
+      assertReviewedArchive(panel, defaults.scope().inspection(), archive);
 
       SwingUtilities.invokeAndWait(() -> view.run("scene.clear-assets"));
       var cleared = awaitWorld(view, false);
       assertTrue(textured.isClosed());
-      assertReviewedArchive(panel, archive);
+      assertReviewedArchive(panel, defaults.scope().inspection(), archive);
       assertEquals(Optional.empty(), store.read());
       SwingUtilities.invokeAndWait(() -> button(panel, "renderAllAssetsChoose").doClick(0));
 
       var updated = awaitWorld(view, true);
       assertTrue(cleared.isClosed());
       assertStoneInAtlas(updated);
-      assertReviewedArchive(panel, replacement);
+      assertReviewedArchive(panel, defaults.scope().inspection(), replacement);
       SwingUtilities.invokeAndWait(() -> {
         assertEquals(Optional.of(replacement), view.localScene().selectedArchive());
         assertFalse(view.localScene().offeringAssets());
       });
       assertEquals(Optional.of(replacement), store.read());
-      assertFalse(Files.exists(root.resolve("asset-archives")));
+      assertFalse(Files.exists(defaults.site().resolve("asset-archives")));
     } finally {
       SwingUtilities.invokeAndWait(panel::close);
     }
   }
 
-  private static LocalCommandPanel renderForm(WorkspaceView view, Path root, Path replacement) {
-    var manifest = new PlanInspection.Manifest(PLAN, false, 1, null, List.of("iso", "top"));
+  private static LocalCommandPanel renderForm(
+      WorkspaceView view, CommandDefaults defaults, Path replacement) {
     var panel =
         PlanTestHooks.renderAllPanel(
-            root,
+            defaults.site(),
             () -> {},
-            (site, plan) ->
-                new PlanInspection.Result(PlanInspection.Status.UNVERIFIED, "Test plan", manifest),
+            (site, plan) -> fail("Render must inspect the world plan"),
             commands -> fail("Changing the archive must not start a render"));
     PlanTestHooks.shareArchiveChoice(panel, view.localScene().archiveChoices());
     LocalCommandPanel.withEngine(panel, view.engines());
-    LocalCommandPanel.withDefaults(
-        panel, new CommandFixture(root).plans(List.of(PLAN), PLAN).build());
+    LocalCommandPanel.withDefaults(panel, defaults);
     PlanTestHooks.archiveBrowser(
         panel,
         new FileBrowser() {
@@ -334,15 +344,16 @@ class SceneArchiveIntegrationTest {
     return panel;
   }
 
-  private static void assertReviewedArchive(LocalCommandPanel panel, Path archive)
-      throws Exception {
+  private static void assertReviewedArchive(
+      LocalCommandPanel panel, WorldInspection.World world, Path archive) throws Exception {
     SwingUtilities.invokeAndWait(() -> {
       assertTrue(Buttons.acts(button(panel, "renderAllRun")));
-      assertEquals(
-          List.of(archive.toString(), archive.toString()),
-          PlanTestHooks.invocations(panel).stream()
-              .map(invocation -> invocation.arguments().get(4))
-              .toList());
+      var commands = PlanTestHooks.invocations(panel);
+      assertEquals(2, commands.size());
+      for (var invocation : commands) {
+        assertTrue(world.sameScope(invocation.world()));
+        assertEquals(archive.toString(), invocation.arguments().get(4));
+      }
     });
   }
 

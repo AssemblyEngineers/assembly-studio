@@ -34,37 +34,37 @@ class ShapeToolAvailabilityTest {
     assumeTrue(Files.isExecutable(engine));
     var opened = ExtensionUiFixture.openWorld(temporary, Theme.DARK, engine);
     var view = opened.view();
-    var language = opened.site().lsp();
-    WorkspaceTestSupport.awaitLoaded(view);
-    ExtensionUiFixture.edt(() -> {
-      view.editorPanel().open(Path.of("bay/piece.ae"));
-      return null;
-    });
-    EngineWaits.await(
-        language,
-        () -> language.elements().stream().anyMatch(each -> each.name().equals("bay.sample")),
-        WAIT,
-        () -> "The engine did not publish sample");
-    var element =
-        language.elements().stream()
-            .filter(each -> each.name().equals("bay.sample"))
-            .findFirst()
-            .orElseThrow();
-    assertTrue(
-        WorkspaceStateTestSupport.await(
-            view,
-            WAIT,
-            () ->
-                ExtensionUiFixture.edt(() -> {
-                  var editor = view.editorPanel();
-                  return Path.of("bay/piece.ae").equals(editor.currentFile())
-                      && !editor.isBusy()
-                      && !editor.opening();
-                })),
-        "the design file opens before the selection");
-    var module = ExtensionUiFixture.edt(() -> view.extensionSession().loadedModules().getFirst());
-    var action = ModuleContext.actionId(module.name(), "pad");
     try {
+      var language = opened.site().lsp();
+      WorkspaceTestSupport.awaitLoaded(view);
+      ExtensionUiFixture.edt(() -> {
+        view.editorPanel().open(Path.of("bay/piece.ae"));
+        return null;
+      });
+      EngineWaits.await(
+          language,
+          () -> language.elements().stream().anyMatch(each -> each.name().equals("bay.sample")),
+          WAIT,
+          () -> "The engine did not publish sample");
+      var element =
+          language.elements().stream()
+              .filter(each -> each.name().equals("bay.sample"))
+              .findFirst()
+              .orElseThrow();
+      assertTrue(
+          WorkspaceStateTestSupport.await(
+              view,
+              WAIT,
+              () ->
+                  ExtensionUiFixture.edt(() -> {
+                    var editor = view.editorPanel();
+                    return Path.of("bay/piece.ae").equals(editor.currentFile())
+                        && !editor.isBusy()
+                        && !editor.opening();
+                  })),
+          "the design file opens before the selection");
+      var module = ExtensionUiFixture.edt(() -> view.extensionSession().loadedModules().getFirst());
+      var action = ModuleContext.actionId(module.name(), "pad");
       var loading =
           ExtensionUiFixture.edt(() -> {
             module
@@ -77,7 +77,9 @@ class ShapeToolAvailabilityTest {
                         "area",
                         Set.of(element.kind()),
                         "no_such_member"));
+            view.selectElementForTest(null);
             view.selectElementForTest(element.name());
+            assertTrue(view.extensionHost().solveElementLoading(), "the new selection is loading");
             return view.unavailableReason(action);
           });
       // The window can't draw for an element whose members it hasn't read, so the tool isn't
