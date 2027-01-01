@@ -336,7 +336,11 @@ public final class Annotations {
     var name = note.element().orElse("");
     var file = note.file().orElse("");
     var assembly = Path.of(world.assembly());
-    if (world.converted() && (name.isEmpty() || name.matches("[a-z][a-z0-9_]*"))) {
+    // A file-only review comment in a world already names the physical design. Only a
+    // site-relative spelling needs projection. Local element names still identify old notes.
+    boolean local =
+        name.isEmpty() ? !file.startsWith(world.assembly() + "/") : name.matches("[a-z][a-z0-9_]*");
+    if (world.converted() && local) {
       if (file.equals("assembly.ae")) file = Objects.requireNonNullElse(world.renamedDesign(), "");
       file = world.assembly() + "/" + file;
     } else if (!name.isEmpty() && !name.startsWith(world.assembly() + ".")) return Optional.empty();

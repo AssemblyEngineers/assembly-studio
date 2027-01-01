@@ -143,7 +143,7 @@ public final class AnnotationsPanel extends StudioPanel implements AutoCloseable
 
   /// A link Studio saw go missing or become doubtful, kept until the file records it or the note's
   /// association changes. A name that returns later does not restore a link seen missing.
-  private record Observed(Annotation note, NoteLink link) {}
+  private record Observed(Annotation note, NoteLink link, boolean persist) {}
 
   private final Map<String, Observed> observed = new LinkedHashMap<>();
   private final Set<String> savingLinks = new HashSet<>();
@@ -471,8 +471,8 @@ public final class AnnotationsPanel extends StudioPanel implements AutoCloseable
     if (observed.containsKey(note.id())) return;
     var link = links.judge(note, recorded.link(note.id()), settledDesign.get());
     if ((link instanceof NoteLink.Missing || link instanceof NoteLink.Uncertain)
-        && links.needsRecording(link)
-        && !recordedState(note, link)) observed.put(note.id(), new Observed(note, link));
+        && !recordedState(note, link))
+      observed.put(note.id(), new Observed(note, link, links.needsRecording(note.id())));
   }
 
   private boolean recordedState(Annotation note, NoteLink link) {
@@ -483,7 +483,10 @@ public final class AnnotationsPanel extends StudioPanel implements AutoCloseable
   private void queueLinks() {
     if (closed || site.isDemo()) return;
     var pending =
-        observed.values().stream().filter(seen -> savingLinks.add(seen.note().id())).toList();
+        observed.values().stream()
+            .filter(Observed::persist)
+            .filter(seen -> savingLinks.add(seen.note().id()))
+            .toList();
     if (pending.isEmpty()) return;
     worker.execute(() -> persistLinks(pending));
   }
@@ -666,7 +669,6 @@ public final class AnnotationsPanel extends StudioPanel implements AutoCloseable
       case "annotations.relink" -> {
         var target = Objects.requireNonNull(actionTarget());
         var place = selectedTarget().orElseThrow();
-        links.relinked(target.id());
         perform(
             id, "Annotation linked to " + place.label() + ".", () -> storage.relink(target, place));
       }
@@ -1062,7 +1064,16 @@ public final class AnnotationsPanel extends StudioPanel implements AutoCloseable
     var title = Actions.get(id).name();
     change(title, outcome, operation)
         .whenComplete((saved, failure) -> {
-          if (closed || failure == null) return;
+          if (closed) return;
+          if (failure == null) {
+            if (id.equals("annotations.relink")) {
+              var noteId = saved.note().id();
+              links.relinked(noteId);
+              observed.remove(noteId);
+              elementsChanged();
+            }
+            return;
+          }
           var said = NewerWorld.words(failure, "Studio couldn’t save the annotation change.", null);
           ProblemDetails.show(
               this,

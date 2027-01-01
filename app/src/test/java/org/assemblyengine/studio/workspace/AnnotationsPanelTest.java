@@ -1042,6 +1042,75 @@ class AnnotationsPanelTest {
   }
 
   @Test
+  void aDeclarationThatAppearsAfterOpeningNeedsAnExplicitRelink() throws Exception {
+    var fixture = copyEarthworks();
+    var target = new Annotations.Target("later", Optional.of("grade.ae"), Optional.empty());
+    var note =
+        Annotations.appendAt(
+                fixture.site(),
+                new Annotation.Position(6, -60, 7),
+                "Check the edge",
+                Optional.of(target))
+            .note();
+    openEarthworks(fixture, Theme.DARK);
+    SwingUtilities.invokeAndWait(() -> {
+      assertEquals("Uncertain", AnnotationsTestHooks.link(panel, note));
+      var later =
+          new LanguageServer.Element("bay.later", "cells", "core", "bay/grade.ae", 0, 0, null);
+      AnnotationsTestHooks.settledDesign(panel, () -> Optional.of(List.of(later)));
+      panel.elementsChanged();
+      assertEquals("Uncertain", AnnotationsTestHooks.link(panel, note));
+      AnnotationsTestHooks.selection(
+          panel,
+          () ->
+              Optional.of(
+                  new Annotations.Target(
+                      "bay.later", Optional.of("bay/grade.ae"), Optional.empty())));
+      AnnotationsTestHooks.select(panel, note.id());
+      view.run("annotations.relink");
+    });
+    awaitAnnotation(() -> edtUnchecked(() -> !panel.saving()));
+    var saved = edt(() -> panel.notes().getFirst());
+    assertEquals(Optional.of("bay.later"), saved.element());
+    assertEquals("Linked", edt(() -> AnnotationsTestHooks.link(panel, saved)));
+  }
+
+  @Test
+  void aWrongKindOnOpeningLeavesConversionUndoAvailable() throws Exception {
+    var fixture = copyEarthworks();
+    var file = Annotations.file(fixture.site());
+    var target =
+        new Annotations.Target(
+            "grade", Optional.of("grade.ae"), Optional.empty(), Optional.of("cells"));
+    var note =
+        Annotations.appendAt(
+                fixture.site(),
+                new Annotation.Position(6, -60, 7),
+                "Check the edge",
+                Optional.of(target))
+            .note();
+    var original = Files.readAllBytes(file);
+    // Isolate note handling from live preview jobs, which create their own world files.
+    open(EarthworksWorkspaceFixture.world(fixture), Theme.DARK);
+    SwingUtilities.invokeAndWait(() -> {
+      var current =
+          new LanguageServer.Element(
+              "bay.grade", "earthwork", "example", "bay/grade.ae", 0, 0, null);
+      AnnotationsTestHooks.settledDesign(panel, () -> Optional.of(List.of(current)));
+      panel.elementsChanged();
+      assertEquals("Uncertain", AnnotationsTestHooks.link(panel, note));
+    });
+    AnnotationsTestHooks.refresh(panel).get(5, TimeUnit.SECONDS);
+    close();
+    view = null;
+    assertTrue(java.util.Arrays.equals(original, Files.readAllBytes(panel.file())));
+    var undo = WorldServeFixture.undo(fixture.engine(), fixture.site());
+    assertEquals(List.of(), undo.refusals());
+    assertEquals("restored", undo.report().orElseThrow().status());
+    assertTrue(java.util.Arrays.equals(original, Files.readAllBytes(file)));
+  }
+
+  @Test
   void convertedNotesNeedBothTheDeclarationAndItsFileBeforeLinking() throws Exception {
     var fixture = copyEarthworks();
     var site = fixture.site();

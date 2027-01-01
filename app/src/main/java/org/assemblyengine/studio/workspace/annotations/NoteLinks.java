@@ -162,11 +162,10 @@ final class NoteLinks {
     return new NoteLink.Linked(current);
   }
 
-  /// A world link with insufficient evidence can be judged again at the next settled check. Opening
-  /// the world alone must not change the copied file and prevent conversion undo.
-  boolean needsRecording(NoteLink link) {
-    return world == null
-        || link instanceof NoteLink.Uncertain uncertain && !uncertain.reason().equals(UNVERIFIED);
+  /// A first check can reveal a doubtful link but cannot establish that the declaration changed.
+  /// Keep that doubt in the window without modifying a freshly converted file.
+  boolean needsRecording(String id) {
+    return world == null || seen.containsKey(id);
   }
 
   /// Forgets notes that are no longer in the file.

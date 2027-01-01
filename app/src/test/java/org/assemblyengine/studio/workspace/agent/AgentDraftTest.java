@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Optional;
@@ -14,7 +15,10 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
 import javax.swing.SwingUtilities;
+import org.assemblyengine.studio.EarthworksSite;
+import org.assemblyengine.studio.lsp.WorldServeFixture;
 import org.assemblyengine.studio.proposal.Annotation;
+import org.assemblyengine.studio.proposal.Annotations;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.junit.jupiter.api.BeforeEach;
@@ -178,6 +182,52 @@ class AgentDraftTest {
     var seen = new AtomicReference<AgentDraft.Freshness>();
     SwingUtilities.invokeAndWait(() -> seen.set(draft.freshness(id)));
     return seen.get();
+  }
+
+  @Test
+  void fileOnlyReviewCommentsTrackThePhysicalDesignAfterConversion() throws Exception {
+    var fixture =
+        EarthworksSite.copyTo(
+            site.resolve("site"), EarthworksSite.Contents.SAVED_WITHOUT_STUDIO_STATE);
+    var root = fixture.site();
+    var legacy =
+        Annotations.append(
+            root,
+            1,
+            Optional.empty(),
+            Optional.of("grade.ae"),
+            Optional.of(3),
+            "Check the original");
+    WorldServeFixture.convert(fixture.engine(), root);
+    var world = WorldServeFixture.scope(fixture.engine(), root).world();
+    var notes = new Annotations(root, world);
+    var current =
+        notes.append(
+            2,
+            Optional.empty(),
+            Optional.of("bay/grade.ae"),
+            Optional.of(3),
+            "Check the new design");
+    var holder = new AtomicReference<AgentDraft>();
+    SwingUtilities.invokeAndWait(() -> {
+      var draft = new AgentDraft(root, () -> List.of(legacy, current), () -> "", () -> {});
+      draft.world(world);
+      draft.attach(legacy);
+      draft.attach(current);
+      holder.set(draft);
+    });
+    var draft = holder.get();
+    try {
+      awaitSettled(draft);
+      Files.writeString(root.resolve("bay/grade.ae"), "changed");
+      long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+      while (freshness(draft, current.id()) != AgentDraft.Freshness.FILE_CHANGED
+          && System.nanoTime() < deadline) Thread.sleep(20);
+      assertEquals(AgentDraft.Freshness.FILE_CHANGED, freshness(draft, current.id()));
+      assertEquals(AgentDraft.Freshness.FILE_CHANGED, freshness(draft, legacy.id()));
+    } finally {
+      SwingUtilities.invokeAndWait(draft::close);
+    }
   }
 
   @Test
