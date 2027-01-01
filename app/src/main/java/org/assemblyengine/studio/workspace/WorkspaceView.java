@@ -1350,7 +1350,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
             : WorkspaceEngine.forWindow(preferences, this, status::message);
   }
 
-  private SiteScope scope() {
+  SiteScope scope() {
     return new SiteScope(site);
   }
 

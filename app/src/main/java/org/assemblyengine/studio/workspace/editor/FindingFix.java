@@ -117,6 +117,7 @@ public record FindingFix(String title, Range reportedRange, String uri, List<Tex
               && file.equals(file.normalize())
               && !file.startsWith("..")
               && !file.getName(0).toString().equalsIgnoreCase(".ae")
+              && !file.getName(0).toString().equalsIgnoreCase(".ae-world")
               && !finding.file().contains("\\")
               && SitePath.slashed(file).equals(finding.file())
               && file.toString().endsWith(".ae")

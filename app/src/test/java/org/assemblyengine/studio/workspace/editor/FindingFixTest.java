@@ -15,6 +15,27 @@ import org.junit.jupiter.api.io.TempDir;
 
 class FindingFixTest {
   @Test
+  void findingsInEitherStateFolderCannotOfferEdits() {
+    for (var store : List.of(".ae", ".ae-world")) {
+      var diagnostic =
+          new Diagnostic(
+              store + "/libraries/blocks/wall.ae",
+              0,
+              2,
+              4,
+              1,
+              "AE3003",
+              "wall",
+              "invalid",
+              "Unknown block",
+              null,
+              "Use a declared block.",
+              "Replace block");
+      assertNull(FindingFix.file(diagnostic));
+    }
+  }
+
+  @Test
   void onlyAppliesMatchingEngineEditsInsideTheSite(@TempDir Path root) {
     var d =
         new Diagnostic(

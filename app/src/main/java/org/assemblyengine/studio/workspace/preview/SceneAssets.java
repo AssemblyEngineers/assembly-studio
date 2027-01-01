@@ -29,6 +29,7 @@ import org.assemblyengine.studio.workspace.command.ArchiveSelection.Eligibility;
 import org.assemblyengine.studio.workspace.command.ArchiveSelection.Surface;
 import org.assemblyengine.studio.workspace.command.AssetArchiveStore;
 import org.assemblyengine.studio.workspace.command.GameAssets;
+import org.assemblyengine.studio.workspace.site.SiteScope;
 import org.jspecify.annotations.Nullable;
 
 /// Owns one site's archive choice on the event thread. A choice can be recorded before it can enter
@@ -91,7 +92,7 @@ public final class SceneAssets implements AutoCloseable {
 
   private record Write(Setting setting, SaveQueue.Write action, String message) {}
 
-  private final Path site;
+  private final SiteScope site;
   private final AssetArchiveStore store;
   private final GameAssets games;
   private final ThreadPoolExecutor reads;
@@ -109,7 +110,7 @@ public final class SceneAssets implements AutoCloseable {
   private boolean closed;
 
   SceneAssets(
-      Path site,
+      SiteScope site,
       AssetArchiveStore store,
       GameAssets games,
       Runnable changed,
@@ -118,7 +119,7 @@ public final class SceneAssets implements AutoCloseable {
   }
 
   SceneAssets(
-      Path site,
+      SiteScope site,
       AssetArchiveStore store,
       GameAssets games,
       Runnable changed,
@@ -129,7 +130,7 @@ public final class SceneAssets implements AutoCloseable {
   }
 
   private SceneAssets(
-      Path site,
+      SiteScope site,
       AssetArchiveStore store,
       GameAssets games,
       Runnable changed,
@@ -149,7 +150,7 @@ public final class SceneAssets implements AutoCloseable {
 
   public static SceneAssets standaloneRender(Path site, AssetArchiveStore store) {
     return new SceneAssets(
-        site,
+        SiteScope.legacy(site),
         store,
         GameAssets.in(null),
         () -> {},
@@ -223,7 +224,7 @@ public final class SceneAssets implements AutoCloseable {
   CompletableFuture<Void> choose(Path path) {
     if (closed) return CompletableFuture.completedFuture(null);
     nextChoice();
-    var picked = new Picked(site.resolve(path).toAbsolutePath().normalize());
+    var picked = new Picked(site.root().resolve(path).toAbsolutePath().normalize());
     check(picked, () -> validate(picked, false));
     return savePicked(picked);
   }
@@ -238,7 +239,7 @@ public final class SceneAssets implements AutoCloseable {
       report.accept(Decision.refuse("Choose a valid path to the asset archive."));
       return () -> {};
     }
-    var file = site.resolve(path).toAbsolutePath().normalize();
+    var file = site.root().resolve(path).toAbsolutePath().normalize();
     var rules = gameCheck == null ? null : gameCheck.get();
     var request =
         new Read<Decision>(
@@ -344,7 +345,7 @@ public final class SceneAssets implements AutoCloseable {
     boolean dismissed = store.hintDismissed();
     if (saved.isPresent()) {
       // Scene requests resolve relative asset paths against the site.
-      return validate(new Picked(site.resolve(saved.get()).toAbsolutePath()), dismissed);
+      return validate(new Picked(site.root().resolve(saved.get()).toAbsolutePath()), dismissed);
     }
     var choice = store.removed() ? Default.REMOVED : Default.AUTOMATIC;
     return new Resolved(choice, null, null, dismissed);

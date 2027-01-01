@@ -1339,7 +1339,7 @@ public final class EditorPanel extends ToolWindow
       String title,
       Consumer<WorkspaceEditApplier.Outcome> done) {
     var file = Path.of(finding.file());
-    if (site.isDemo() || file.startsWith(Path.of(".ae", "libraries"))) return false;
+    if (site.isDemo() || DesignFiles.inLibraryStore(file)) return false;
     var buffer = buffers.open(file).orElse(null);
     if (buffer == null) return false;
     var text = buffer.text();

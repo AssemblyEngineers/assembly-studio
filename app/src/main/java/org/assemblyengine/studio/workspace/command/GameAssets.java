@@ -11,6 +11,7 @@ import java.util.Optional;
 import java.util.UUID;
 import java.util.zip.ZipFile;
 import org.assemblyengine.studio.json.Json;
+import org.assemblyengine.studio.workspace.site.SiteScope;
 import org.jspecify.annotations.Nullable;
 
 /// The asset archive Studio knows for a game version, so a second site on the same version does not
@@ -86,9 +87,9 @@ public record GameAssets(@Nullable Path directory) {
   /// @param registry the selector of the block list: its digest, or a prefix of one when it came
   ///   from the command line or the initialization options, which names the one stored file whose
   ///   digest starts with it, as for `ae plan`
-  public static Optional<String> registryGame(Path site, @Nullable String registry) {
+  public static Optional<String> registryGame(SiteScope site, @Nullable String registry) {
     if (registry == null || !registry.matches("[0-9a-f]{1,64}")) return Optional.empty();
-    var stored = site.resolve(".ae").resolve("registry");
+    var stored = site.registryDirectory();
     Path file = null;
     try (var files = Files.list(stored)) {
       // A prefix that names no stored file, or several, names none the engine would read.

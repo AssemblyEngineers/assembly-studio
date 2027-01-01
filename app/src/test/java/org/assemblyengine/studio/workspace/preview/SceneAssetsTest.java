@@ -29,9 +29,12 @@ import org.assemblyengine.studio.workspace.command.ArchiveSelection.Surface;
 import org.assemblyengine.studio.workspace.command.AssetArchiveStore;
 import org.assemblyengine.studio.workspace.command.CommandTestHooks;
 import org.assemblyengine.studio.workspace.command.GameAssets;
+import org.assemblyengine.studio.workspace.site.SiteScope;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class SceneAssetsTest {
   private static final String FIRST_REGISTRY = "a".repeat(64);
@@ -51,12 +54,16 @@ class SceneAssetsTest {
     AssetArchiveStore.flushWrites().get(5, TimeUnit.SECONDS);
   }
 
-  @Test
-  void aPublishedReadCannotFinishTheCheckForANewerBlockList() throws Exception {
-    var site = Files.createDirectory(temp.resolve("site"));
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void aPublishedReadCannotFinishTheCheckForANewerBlockList(boolean world) throws Exception {
+    var site = PreviewTestHooks.textureScope(Files.createDirectory(temp.resolve("site")), world);
     var games = GameAssets.in(temp.resolve("config"));
     install(site, games, FIRST_REGISTRY, "1.20.1");
     var second = install(site, games, SECOND_REGISTRY, "1.21.1");
+    if (world) {
+      writeRegistry(SiteScope.legacy(site.root()), SECOND_REGISTRY, "1.20.1");
+    }
     var published = new ArrayList<Optional<Path>>();
 
     SwingUtilities.invokeAndWait(() -> {
@@ -72,7 +79,7 @@ class SceneAssetsTest {
       owners.add(assets);
       assets.useRegistry(FIRST_REGISTRY);
       workerBarrier();
-      assets.useRegistry(SECOND_REGISTRY);
+      assets.useRegistry(SECOND_REGISTRY.substring(0, 8));
       workerBarrier();
       assertTrue(assets.checking());
       assertTrue(assets.selected().isEmpty());
@@ -90,7 +97,7 @@ class SceneAssetsTest {
       throws Exception {
     var site = Files.createDirectory(temp.resolve("site"));
     var games = GameAssets.in(temp.resolve("config"));
-    var archive = install(site, games, FIRST_REGISTRY, "1.20.1");
+    var archive = install(SiteScope.legacy(site), games, FIRST_REGISTRY, "1.20.1");
     var store = new AssetArchiveStore(temp.resolve("config/site.txt"));
     SwingUtilities.invokeAndWait(() -> {
       var assets = open(site, store, games);
@@ -121,8 +128,8 @@ class SceneAssetsTest {
     var first = Files.createDirectory(temp.resolve("first"));
     var second = Files.createDirectory(temp.resolve("second"));
     var games = GameAssets.in(temp.resolve("config"));
-    var known = install(second, games, FIRST_REGISTRY, "1.20.1");
-    writeRegistry(first, FIRST_REGISTRY, "1.20.1");
+    var known = install(SiteScope.legacy(second), games, FIRST_REGISTRY, "1.20.1");
+    writeRegistry(SiteScope.legacy(first), FIRST_REGISTRY, "1.20.1");
     var firstStore = new AssetArchiveStore(temp.resolve("config/first.txt"));
     var secondStore = new AssetArchiveStore(temp.resolve("config/second.txt"));
     firstStore.clear();
@@ -332,7 +339,7 @@ class SceneAssetsTest {
       SwingUtilities.invokeAndWait(() -> {
         var assets =
             new SceneAssets(
-                site,
+                SiteScope.legacy(site),
                 CommandTestHooks.NO_ARCHIVE_STORE,
                 GameAssets.in(null),
                 settled::countDown,
@@ -358,7 +365,8 @@ class SceneAssetsTest {
 
   private SceneAssets open(Path site, AssetArchiveStore store, GameAssets games) {
     var owner =
-        new SceneAssets(site, store, games, () -> {}, (setting, problem) -> {}, worker, 5000);
+        new SceneAssets(
+            SiteScope.legacy(site), store, games, () -> {}, (setting, problem) -> {}, worker, 5000);
     owners.add(owner);
     return owner;
   }
@@ -376,15 +384,16 @@ class SceneAssetsTest {
     }
   }
 
-  private Path install(Path site, GameAssets games, String registry, String game) throws Exception {
+  private Path install(SiteScope site, GameAssets games, String registry, String game)
+      throws Exception {
     var archive = archive(game);
     games.remember(game, archive);
     writeRegistry(site, registry, game);
     return archive;
   }
 
-  private static void writeRegistry(Path site, String digest, String game) throws Exception {
-    var directory = Files.createDirectories(site.resolve(".ae/registry"));
+  private static void writeRegistry(SiteScope site, String digest, String game) throws Exception {
+    var directory = Files.createDirectories(site.registryDirectory());
     Files.writeString(directory.resolve(digest + ".json"), "{\"game\":\"" + game + "\"}");
   }
 

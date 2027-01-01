@@ -438,7 +438,7 @@ public final class LocalScene implements AutoCloseable {
       }
     });
     this.assets =
-        new SceneAssets(site, store, games, this::archiveChecked, this::archiveWriteProblem);
+        new SceneAssets(scope, store, games, this::archiveChecked, this::archiveWriteProblem);
     reconcile();
   }
 

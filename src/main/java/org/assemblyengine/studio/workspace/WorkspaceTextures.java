@@ -37,6 +37,7 @@ import org.assemblyengine.studio.workspace.preview.LocalScene;
 import org.assemblyengine.studio.workspace.preview.SceneAssets;
 import org.assemblyengine.studio.workspace.run.RunLog;
 import org.assemblyengine.studio.workspace.setup.StartProblems;
+import org.assemblyengine.studio.workspace.site.SiteScope;
 import org.jspecify.annotations.Nullable;
 
 /// Per-window texture setup. All archive reads and builds run away from the event thread.
@@ -76,26 +77,28 @@ final class WorkspaceTextures {
   }
 
   /// A block-list path is only accepted in the engine's stored registry layout.
-  record Target(Path registry, Path site, String selector) {
-    static @Nullable Target of(@Nullable Path file) {
+  record Target(Path registry, SiteScope scope, String selector) {
+    static @Nullable Target of(SiteScope scope, @Nullable Path file) {
       if (file == null) return null;
       var path = file.toAbsolutePath().normalize();
-      var registry = path.getParent();
-      var ae = registry == null ? null : registry.getParent();
-      var site = ae == null ? null : ae.getParent();
+      var directory = scope.registryDirectory();
+      if (!directory.equals(path.getParent())) return null;
       var name = path.getFileName().toString();
-      if (registry == null
-          || ae == null
-          || site == null
-          || !registry.getFileName().toString().equals("registry")
-          || !ae.getFileName().toString().equals(".ae")
-          || !name.matches("[0-9a-f]{64}\\.json")) return null;
-      return new Target(path, site, name.substring(0, 64));
+      if (!name.matches("[0-9a-f]{64}\\.json")) return null;
+      return new Target(path, scope, name.substring(0, 64));
+    }
+
+    Path site() {
+      return scope.root();
     }
 
     Optional<String> game() {
-      return GameAssets.registryGame(site, selector);
+      return GameAssets.registryGame(scope, selector);
     }
+  }
+
+  private @Nullable Target target() {
+    return Target.of(owner.scope(), owner.blockListFile());
   }
 
   record Registry(String game, String digest) {}
@@ -137,10 +140,9 @@ final class WorkspaceTextures {
   }
 
   private SceneAssets.GameCheck gameCheck() {
-    var target = Target.of(owner.blockListFile());
+    var target = target();
     return new SceneAssets.GameCheck(
-        () -> readGame(target),
-        () -> !disposed && Objects.equals(target, Target.of(owner.blockListFile())));
+        () -> readGame(target), () -> !disposed && Objects.equals(target, target()));
   }
 
   static BlockListGame readGame(@Nullable Target target) {
@@ -152,7 +154,7 @@ final class WorkspaceTextures {
 
   private Optional<Path> choose() {
     if (disposed || scene == null) return Optional.empty();
-    var target = Target.of(owner.blockListFile());
+    var target = target();
     if (target == null) {
       owner.status(
           "Choose a block list before choosing textures. The 3D view can use plain colors.");
@@ -161,7 +163,7 @@ final class WorkspaceTextures {
     var picked =
         FilePickers.file(owner, "Choose asset archive", "Use asset archive", target.site(), "zip");
     if (disposed || picked.isEmpty()) return Optional.empty();
-    if (!target.equals(Target.of(owner.blockListFile()))) {
+    if (!target.equals(target())) {
       owner.status("The block list changed. Choose the archive again.");
       return Optional.empty();
     }
@@ -172,7 +174,7 @@ final class WorkspaceTextures {
     return !disposed
         && generation == ticket
         && scene == owner.localScene()
-        && target.equals(Target.of(owner.blockListFile()));
+        && target.equals(target());
   }
 
   private boolean current(long ticket, Target target, Engine engine) {
@@ -193,7 +195,7 @@ final class WorkspaceTextures {
       dialog.toFront();
       return;
     }
-    var target = Target.of(owner.blockListFile());
+    var target = target();
     if (target == null) {
       owner.status("Choose a readable block list before building textures.");
       return;
@@ -299,7 +301,7 @@ final class WorkspaceTextures {
       shown =
           invocation(
               request.engine(),
-              site,
+              request.target().scope(),
               request.registry().game(),
               client.getText(),
               mods.getText(),
@@ -390,13 +392,19 @@ final class WorkspaceTextures {
   }
 
   static @Nullable Invocation invocation(
-      Engine engine, Path site, String game, String client, String mods, @Nullable Path output) {
+      Engine engine,
+      SiteScope scope,
+      String game,
+      String client,
+      String mods,
+      @Nullable Path output) {
     try {
       if (output == null || client.isBlank()) return null;
       var jar = Path.of(client.strip());
       var folder = mods.isBlank() ? null : Path.of(mods.strip());
       if (!jar.isAbsolute() || (folder != null && !folder.isAbsolute())) return null;
-      return AssetsBuild.invocation(engine, site, game, jar, output, folder);
+      return AssetsBuild.invocation(engine, scope.root(), game, jar, output, folder)
+          .inWorld(scope.inspection());
     } catch (IllegalArgumentException error) {
       return null;
     }

@@ -25,6 +25,8 @@ import org.assemblyengine.studio.workspace.preview.PreviewTestHooks;
 import org.assemblyengine.studio.workspace.preview.SceneAssets;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class WorkspaceTexturesTest {
   @TempDir Path temp;
@@ -40,16 +42,19 @@ class WorkspaceTexturesTest {
     return file;
   }
 
-  @Test
-  void theHostSharesMatchingArchivesAndKeepsUntaggedArchivesLocalToRender() throws Exception {
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void theHostSharesMatchingArchivesAndKeepsUntaggedArchivesLocalToRender(boolean world)
+      throws Exception {
     var right = archive("matching.zip", "1.20.1");
     var wrong = archive("wrong version.zip", "1.21.1");
     var untagged = archive("render pack.zip", null);
     var invalid = Files.writeString(temp.resolve("invalid.zip"), "not a zip");
-    var registry = Files.createDirectories(temp.resolve("site/.ae/registry"));
+    var scope = PreviewTestHooks.textureScope(temp.resolve("site"), world);
+    var registry = Files.createDirectories(scope.registryDirectory());
     var file =
         Files.writeString(registry.resolve("a".repeat(64) + ".json"), "{\"game\":\"1.20.1\"}");
-    var target = WorkspaceTextures.Target.of(file);
+    var target = WorkspaceTextures.Target.of(scope, file);
     var store = new AssetArchiveStore(temp.resolve("settings/site.txt"));
     var assets = SceneAssets.standaloneRender(target.site(), store);
     try {
@@ -96,14 +101,20 @@ class WorkspaceTexturesTest {
     assertNotNull(WorkspaceTextures.archiveProblem(right, null));
   }
 
-  @Test
-  void targetRequiresTheSelectedStoredBlockListAndReadsItsGame() throws Exception {
-    var registry = Files.createDirectories(temp.resolve(".ae/registry"));
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void targetRequiresTheSelectedStoredBlockListAndReadsItsGame(boolean world) throws Exception {
+    var scope = PreviewTestHooks.textureScope(temp, world);
+    var registry = Files.createDirectories(scope.registryDirectory());
     var file = registry.resolve("a".repeat(64) + ".json");
     Files.writeString(file, "{\"game\":\"1.20.1\"}");
-    var target = WorkspaceTextures.Target.of(file);
+    var target = WorkspaceTextures.Target.of(scope, file);
     assertNotNull(target);
-    assertEquals(temp, target.site());
+    assertEquals(temp.toRealPath(), target.site());
+    var other = scope.root().resolve(world ? ".ae/registry" : ".ae-world/registry");
+    Files.createDirectories(other);
+    var stale = Files.writeString(other.resolve(file.getFileName()), "{\"game\":\"1.19\"}");
+    assertNull(WorkspaceTextures.Target.of(scope, stale));
     assertEquals(Optional.of("1.20.1"), target.game());
     var original = WorkspaceTextures.registry(target);
     assertNotNull(original);
@@ -111,21 +122,25 @@ class WorkspaceTexturesTest {
     assertNotEquals(original, WorkspaceTextures.registry(target));
     Files.writeString(file, "not json");
     assertTrue(target.game().isEmpty());
-    assertNull(WorkspaceTextures.Target.of(temp.resolve("somewhere/" + file.getFileName())));
-    assertNull(WorkspaceTextures.Target.of(registry.resolve("short.json")));
-    assertNull(WorkspaceTextures.Target.of(null));
+    assertNull(WorkspaceTextures.Target.of(scope, temp.resolve("somewhere/" + file.getFileName())));
+    assertNull(WorkspaceTextures.Target.of(scope, registry.resolve("short.json")));
+    assertNull(WorkspaceTextures.Target.of(scope, null));
   }
 
-  @Test
-  void commandKeepsPathsAsArgumentsAndRequiresAbsoluteInputs() {
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void commandKeepsPathsAsArgumentsAndRequiresAbsoluteInputs(boolean world) throws Exception {
+    var scope = PreviewTestHooks.textureScope(temp, world);
     var engine = new Engine(temp.resolve("ae"));
     var client = temp.resolve("game client.jar");
     var mods = temp.resolve("server mods");
     var output = temp.resolve("new/assets.zip");
     var invocation =
         WorkspaceTextures.invocation(
-            engine, temp, "1.20.1", client.toString(), mods.toString(), output);
+            engine, scope, "1.20.1", client.toString(), mods.toString(), output);
     assertNotNull(invocation);
+    assertEquals(scope.inspection(), invocation.world());
+    assertEquals(scope.root(), invocation.directory());
     assertEquals(
         java.util.List.of(
             "--json",
@@ -140,7 +155,7 @@ class WorkspaceTexturesTest {
             "--out",
             output.toString()),
         invocation.arguments());
-    assertNull(WorkspaceTextures.invocation(engine, temp, "1.20.1", "relative.jar", "", output));
-    assertNull(WorkspaceTextures.invocation(engine, temp, "1.20.1", client.toString(), "", null));
+    assertNull(WorkspaceTextures.invocation(engine, scope, "1.20.1", "relative.jar", "", output));
+    assertNull(WorkspaceTextures.invocation(engine, scope, "1.20.1", client.toString(), "", null));
   }
 }

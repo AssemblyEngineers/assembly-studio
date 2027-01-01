@@ -68,6 +68,10 @@ public record SiteScope(Path root, WorldInspection.@Nullable World inspection) {
     return inspection == null ? ".ae" : ".ae-world";
   }
 
+  public Path registryDirectory() {
+    return root.resolve(store()).resolve("registry");
+  }
+
   public void checkCurrent() throws IOException {
     if (inspection == null) NewerWorld.requireOlderForm(root);
     else inspection.checkCurrent();

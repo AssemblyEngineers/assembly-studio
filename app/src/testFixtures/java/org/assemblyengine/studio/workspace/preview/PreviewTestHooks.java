@@ -1,5 +1,7 @@
 package org.assemblyengine.studio.workspace.preview;
 
+import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
@@ -7,6 +9,8 @@ import java.util.Optional;
 import java.util.function.BiConsumer;
 import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
+import org.assemblyengine.studio.artifacts.WorldFormat;
+import org.assemblyengine.studio.artifacts.WorldInspection;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.LanguageServer.Element;
 import org.assemblyengine.studio.lsp.LanguageServer.Run;
@@ -16,6 +20,7 @@ import org.assemblyengine.studio.view3d.TileStreamer;
 import org.assemblyengine.studio.view3d.View3dPane;
 import org.assemblyengine.studio.workspace.command.AssetArchiveStore;
 import org.assemblyengine.studio.workspace.command.GameAssets;
+import org.assemblyengine.studio.workspace.site.SiteScope;
 
 /// Reaches the preview package's package-private seams from tests in other packages, so the seams
 /// stay out of the public surface the window uses.
@@ -23,6 +28,19 @@ public final class PreviewTestHooks {
   public static final int RUN_LIMIT = SchematicSnapshot.RUN_LIMIT;
 
   private PreviewTestHooks() {}
+
+  public static SiteScope textureScope(Path root, boolean world) throws IOException {
+    root = Files.createDirectories(root).toRealPath();
+    if (!world) return SiteScope.legacy(root);
+    var file = root.resolve(WorldFormat.FORMAT);
+    Files.createDirectories(file.getParent());
+    Files.writeString(file, WorldFormat.newDeclaration("hall", "bay"));
+    var point = new WorldInspection.Point(0, 0, 0);
+    var assembly = new WorldInspection.Assembly("bay", "minecraft:overworld", point, point);
+    var inspection =
+        new WorldInspection.World(WorldFormat.read(root, "hall", "bay"), assembly, null);
+    return new SiteScope(root, inspection);
+  }
 
   /// A schematic snapshot, held for a test that hands it to the preview data.
   public static final class Snapshot {
@@ -119,7 +137,7 @@ public final class PreviewTestHooks {
       GameAssets games,
       Runnable changed,
       BiConsumer<Object, SceneAssets.WriteProblem> writeProblem) {
-    return new SceneAssets(site, store, games, changed, writeProblem::accept);
+    return new SceneAssets(SiteScope.legacy(site), store, games, changed, writeProblem::accept);
   }
 
   public static void checkGameWith(SceneAssets assets, Supplier<SceneAssets.GameCheck> check) {
