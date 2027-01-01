@@ -921,8 +921,19 @@ class KitCommandsTest {
             return true;
           },
           "agent checkpoint controls");
-      site.awaitProblem(refused, "Wait for the agent to finish before creating a kit.");
-      assertFalse(Files.exists(site.root().resolve("bay/data/kits/during_a_turn.aekit")));
+      var destination = site.root().resolve("bay/data/kits/during_a_turn.aekit");
+      awaitState(
+          () ->
+              refused.dismissed()
+                  || named(refused, KitForm.PROBLEM) instanceof JTextComponent note
+                      && note.isVisible()
+                      && !note.getText().isBlank(),
+          "the result of starting a turn during the kit read");
+      assertFalse(Files.exists(destination));
+      assertFalse(refused.dismissed());
+      var problem = edt(() -> ((JTextComponent) named(refused, KitForm.PROBLEM)).getText());
+      assertTrue(
+          problem.startsWith("Wait for the agent to finish before creating a kit."), problem);
     }
   }
 
