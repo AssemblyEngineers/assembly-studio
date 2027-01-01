@@ -273,13 +273,15 @@ class StarterPlacementWizardTest {
     }
   }
 
-  private static void runPlan(StartHarness wizard, WorkspaceView view, DemoSite model, Inputs inputs)
-      throws Exception {
+  private static void runPlan(
+      StartHarness wizard, WorkspaceView view, DemoSite model, Inputs inputs) throws Exception {
     var site = model.root();
     var panel = new AtomicReference<PlanGenerationPanel>();
     StartHarness.onEdt(() -> {
       view.configurePlanPanel(path -> {
-        var form = PlanTestHooks.planGenerationPanel(new org.assemblyengine.studio.workspace.site.SiteScope(model), () -> {});
+        var form =
+            PlanTestHooks.planGenerationPanel(
+                new org.assemblyengine.studio.workspace.site.SiteScope(model), () -> {});
         panel.set(form);
         return form;
       });
