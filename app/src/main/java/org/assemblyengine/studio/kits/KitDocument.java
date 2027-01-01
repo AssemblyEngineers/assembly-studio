@@ -660,7 +660,7 @@ public final class KitDocument implements AutoCloseable {
   }
 
   private void notAsked(Throwable failure) {
-    StudioDiagnostics.record("kit paint not asked error=" + failure.getClass().getSimpleName());
+    StudioDiagnostics.warn("kit paint not asked error=" + failure.getClass().getSimpleName());
     giveUp(
         (failure instanceof OutOfMemoryError
                 ? "Studio ran out of memory asking the engine to paint."

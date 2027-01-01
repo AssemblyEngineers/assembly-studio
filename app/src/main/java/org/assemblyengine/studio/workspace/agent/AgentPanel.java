@@ -59,6 +59,7 @@ import org.assemblyengine.studio.agent.AgentRecording;
 import org.assemblyengine.studio.agent.AgentSaid;
 import org.assemblyengine.studio.agent.AgentToolText;
 import org.assemblyengine.studio.artifacts.WorldFormat;
+import org.assemblyengine.studio.diagnostics.TraceOnly;
 import org.assemblyengine.studio.proposal.AgentHandoff;
 import org.assemblyengine.studio.proposal.Annotation;
 import org.assemblyengine.studio.settings.StudioPreferences;
@@ -82,10 +83,12 @@ import org.assemblyengine.studio.workspace.dock.ToolWindow;
 import org.assemblyengine.studio.workspace.review.AgentReview;
 import org.assemblyengine.studio.workspace.review.ProposalController;
 import org.jspecify.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /// Presents the workspace's agent connection, conversation and commands on the EDT.
 public final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff {
-  private static final System.Logger LOG = System.getLogger(AgentPanel.class.getName());
+  private static final Logger LOG = LoggerFactory.getLogger(AgentPanel.class);
 
   @FunctionalInterface
   public interface SaveTabs {
@@ -1871,8 +1874,7 @@ public final class AgentPanel extends ToolWindow implements AutoCloseable, Agent
   }
 
   void displayFailure(RuntimeException failure) {
-    LOG.log(
-        System.Logger.Level.WARNING, "Agent presentation failed; session remains open", failure);
+    LOG.warn("Agent presentation failed; session remains open", TraceOnly.of(failure));
     try {
       displayDetails.removeAll();
       // A failure to show the agent's text can quote that text.
@@ -1885,10 +1887,7 @@ public final class AgentPanel extends ToolWindow implements AutoCloseable, Agent
       revalidate();
       repaint();
     } catch (RuntimeException reportingFailure) {
-      LOG.log(
-          System.Logger.Level.WARNING,
-          "Could not show the agent presentation error",
-          reportingFailure);
+      LOG.warn("Could not show the agent presentation error", TraceOnly.of(reportingFailure));
     }
   }
 

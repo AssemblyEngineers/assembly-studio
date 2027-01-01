@@ -27,6 +27,7 @@ import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.contracts.DurableFiles;
 import org.assemblyengine.studio.contracts.ServerConfiguration;
 import org.jspecify.annotations.Nullable;
+import org.slf4j.LoggerFactory;
 
 /// Stores local Studio preferences without coupling callers to a platform-specific location.
 public final class StudioPreferences {
@@ -254,8 +255,8 @@ public final class StudioPreferences {
     if (state.showCommands() == show) return;
     queueChange(stored -> stored.withShowCommands(show), false, false)
         .exceptionallyAsync(failure -> {
-          System.getLogger(StudioPreferences.class.getName())
-              .log(System.Logger.Level.WARNING, "Could not save Studio preferences", failure);
+          LoggerFactory.getLogger(StudioPreferences.class)
+              .warn("Could not save Studio preferences", failure);
           return null;
         });
   }
@@ -272,8 +273,8 @@ public final class StudioPreferences {
     if (state.reduceMotion() == reduce) return;
     queueChange(stored -> stored.withReduceMotion(reduce), false, false)
         .exceptionallyAsync(failure -> {
-          System.getLogger(StudioPreferences.class.getName())
-              .log(System.Logger.Level.WARNING, "Could not save Studio preferences", failure);
+          LoggerFactory.getLogger(StudioPreferences.class)
+              .warn("Could not save Studio preferences", failure);
           return null;
         });
   }
@@ -289,8 +290,8 @@ public final class StudioPreferences {
     if (state.skipSolvePreview() == skip) return;
     queueChange(stored -> stored.withSkipSolvePreview(skip), false, false)
         .exceptionallyAsync(failure -> {
-          System.getLogger(StudioPreferences.class.getName())
-              .log(System.Logger.Level.WARNING, "Could not save Studio preferences", failure);
+          LoggerFactory.getLogger(StudioPreferences.class)
+              .warn("Could not save Studio preferences", failure);
           return null;
         });
   }
@@ -307,8 +308,8 @@ public final class StudioPreferences {
     if (state.viewControlsUsed()) return;
     queueChange(StoredPreferences::withViewControlsUsed, false, false)
         .exceptionallyAsync(failure -> {
-          System.getLogger(StudioPreferences.class.getName())
-              .log(System.Logger.Level.WARNING, "Could not save Studio preferences", failure);
+          LoggerFactory.getLogger(StudioPreferences.class)
+              .warn("Could not save Studio preferences", failure);
           return null;
         });
   }
@@ -354,8 +355,8 @@ public final class StudioPreferences {
             false,
             false)
         .exceptionallyAsync(failure -> {
-          System.getLogger(StudioPreferences.class.getName())
-              .log(System.Logger.Level.WARNING, "Could not save Studio preferences", failure);
+          LoggerFactory.getLogger(StudioPreferences.class)
+              .warn("Could not save Studio preferences", failure);
           return null;
         });
   }
@@ -565,8 +566,8 @@ public final class StudioPreferences {
     var written = queueChange(edit, !onEdt, false);
     if (onEdt) {
       written.exceptionallyAsync(failure -> {
-        System.getLogger(StudioPreferences.class.getName())
-            .log(System.Logger.Level.WARNING, "Could not save Studio preferences", failure);
+        LoggerFactory.getLogger(StudioPreferences.class)
+            .warn("Could not save Studio preferences", failure);
         return null;
       });
     } else {

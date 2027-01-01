@@ -81,7 +81,7 @@ final class ExampleSite {
     try (var files = Files.walk(copy)) {
       for (var file : files.sorted(Comparator.reverseOrder()).toList()) Files.deleteIfExists(file);
     } catch (IOException | UncheckedIOException failure) {
-      StudioDiagnostics.record("example cleanup failed type=" + failure.getClass().getSimpleName());
+      StudioDiagnostics.warn("example cleanup failed type=" + failure.getClass().getSimpleName());
     }
   }
 }

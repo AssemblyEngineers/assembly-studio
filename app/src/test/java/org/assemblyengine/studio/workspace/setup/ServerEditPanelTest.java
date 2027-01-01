@@ -15,8 +15,6 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.Callable;
 import java.util.concurrent.TimeUnit;
@@ -24,9 +22,6 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
-import java.util.logging.Handler;
-import java.util.logging.LogRecord;
-import java.util.logging.Logger;
 import javax.accessibility.AccessibleText;
 import javax.imageio.ImageIO;
 import javax.swing.AbstractButton;
@@ -41,9 +36,9 @@ import javax.swing.SwingUtilities;
 import javax.swing.text.JTextComponent;
 import org.assemblyengine.studio.contracts.ServerConfiguration;
 import org.assemblyengine.studio.contracts.ServersFile;
+import org.assemblyengine.studio.diagnostics.CapturedLog;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
-import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -75,32 +70,13 @@ class ServerEditPanelTest {
 
   @TempDir Path directory;
   private Path path;
-  private final List<String> logged = new ArrayList<>();
-  private Handler handler;
+  private CapturedLog log;
 
   @BeforeEach
   void setUp() throws IOException {
     path = directory.resolve("servers.json");
     Files.writeString(path, FILE, StandardCharsets.UTF_8);
-    handler =
-        new Handler() {
-          @Override
-          public void publish(LogRecord record) {
-            logged.add(record.getMessage() + " " + Arrays.toString(record.getParameters()));
-          }
-
-          @Override
-          public void flush() {}
-
-          @Override
-          public void close() {}
-        };
-    Logger.getLogger("").addHandler(handler);
-  }
-
-  @AfterEach
-  void tearDown() {
-    Logger.getLogger("").removeHandler(handler);
+    log = new CapturedLog();
   }
 
   private static <T> T onEdt(Callable<T> call) throws Exception {
@@ -202,9 +178,8 @@ class ServerEditPanelTest {
     for (var key : List.of(MAIN_KEY, SANDBOX_KEY, TYPED_KEY)) {
       assertFalse(text.contains(key), "the component tree shows a key");
     }
-    for (var line : logged) {
-      for (var key : List.of(MAIN_KEY, SANDBOX_KEY, TYPED_KEY)) assertFalse(line.contains(key));
-    }
+    var logged = log.text();
+    for (var key : List.of(MAIN_KEY, SANDBOX_KEY, TYPED_KEY)) assertFalse(logged.contains(key));
   }
 
   @Test
@@ -459,8 +434,9 @@ class ServerEditPanelTest {
     for (var shown : List.of(servers.toString(), servers.servers().get(2).toString())) {
       for (var key : List.of(MAIN_KEY, SANDBOX_KEY, TYPED_KEY)) assertFalse(shown.contains(key));
     }
-    assertFalse(String.valueOf(logged).contains(TYPED_KEY));
-    assertFalse(String.valueOf(logged).contains(MAIN_KEY));
+    var logged = log.text();
+    assertFalse(logged.contains(TYPED_KEY));
+    assertFalse(logged.contains(MAIN_KEY));
   }
 
   @Test

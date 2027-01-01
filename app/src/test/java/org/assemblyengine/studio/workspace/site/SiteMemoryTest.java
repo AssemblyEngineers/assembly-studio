@@ -7,7 +7,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.Arrays;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
@@ -15,10 +14,8 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
-import java.util.logging.Handler;
-import java.util.logging.LogRecord;
-import java.util.logging.Logger;
 import javax.swing.SwingUtilities;
+import org.assemblyengine.studio.diagnostics.CapturedLog;
 import org.assemblyengine.studio.settings.SiteState;
 import org.assemblyengine.studio.settings.SiteStateStore;
 import org.junit.jupiter.api.Test;
@@ -240,43 +237,20 @@ class SiteMemoryTest {
   @Test
   void anUnreadableWindowKeepsTheStateAndLogsWithoutTheMessage() throws Exception {
     var memory = open();
-    var logged = new CopyOnWriteArrayList<String>();
-    var handler =
-        new Handler() {
-          @Override
-          public void publish(LogRecord record) {
-            logged.add(
-                record.getMessage()
-                    + " "
-                    + Arrays.toString(record.getParameters())
-                    + " "
-                    + record.getThrown());
-          }
-
-          @Override
-          public void flush() {}
-
-          @Override
-          public void close() {}
-        };
-    var logger = Logger.getLogger(SiteMemory.class.getName());
-    logger.addHandler(handler);
-    try {
-      var before = new AtomicReference<SiteState>();
-      onEventThread(() -> {
-        before.set(memory.state());
-        memory.begin(state -> {
-          throw new IllegalStateException("/private/site/secret.ae");
-        });
-        memory.save();
+    var log = new CapturedLog();
+    var before = new AtomicReference<SiteState>();
+    onEventThread(() -> {
+      before.set(memory.state());
+      memory.begin(state -> {
+        throw new IllegalStateException("/private/site/secret.ae");
       });
-      onEventThread(() -> assertEquals(before.get(), memory.state()));
-      assertFalse(logged.isEmpty());
-      assertTrue(logged.getFirst().contains("IllegalStateException"), logged.getFirst());
-      assertFalse(logged.getFirst().contains("secret"), logged.getFirst());
-      onEventThread(memory::close);
-    } finally {
-      logger.removeHandler(handler);
-    }
+      memory.save();
+    });
+    onEventThread(() -> assertEquals(before.get(), memory.state()));
+    var logged = log.from(SiteMemory.class);
+    assertFalse(logged.isEmpty());
+    assertTrue(logged.getFirst().contains("IllegalStateException"), logged.getFirst());
+    assertFalse(logged.getFirst().contains("secret"), logged.getFirst());
+    onEventThread(memory::close);
   }
 }

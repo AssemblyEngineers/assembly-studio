@@ -5,6 +5,7 @@ import java.lang.reflect.Proxy;
 import java.util.function.DoubleConsumer;
 import javax.swing.JComponent;
 import org.jspecify.annotations.Nullable;
+import org.slf4j.LoggerFactory;
 
 /// The macOS trackpad pinch, which Swing has no public event for. The 3D view uses it too.
 ///
@@ -20,8 +21,8 @@ public final class MacGestures {
   /// spreading the fingers.
   ///
   /// Does nothing on other platforms. If the launcher did not export the gesture package, the pinch
-  /// is unavailable: that is reported on standard error and the component is left without it, since
-  /// the menu shortcut key and scroll still zoom in the schematic and the 3D view.
+  /// is unavailable: the log says so and the component is left without it, since the menu shortcut
+  /// key and scroll still zoom in the schematic and the 3D view.
   public static void onMagnify(JComponent component, DoubleConsumer listener) {
     if (!System.getProperty("os.name", "").startsWith("Mac")) {
       return;
@@ -34,8 +35,9 @@ public final class MacGestures {
               "addGestureListenerTo", JComponent.class, Class.forName(PACKAGE + "GestureListener"))
           .invoke(null, component, gestureListener);
     } catch (ReflectiveOperationException | IllegalAccessError e) {
-      System.err.println(
-          "Studio: trackpad pinch is unavailable (" + e + "); zoom with ⌘ and scroll.");
+      LoggerFactory.getLogger(MacGestures.class)
+          .warn(
+              "Studio: trackpad pinch is unavailable ({}); zoom with ⌘ and scroll.", e.toString());
     }
   }
 

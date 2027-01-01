@@ -31,6 +31,7 @@ import org.assemblyengine.studio.contracts.SitePath;
 import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.serve.WorkspaceEdit;
 import org.jspecify.annotations.Nullable;
+import org.slf4j.LoggerFactory;
 
 /// Store-aware jobs are never previewed by writing into the site. The journal becomes visible with
 /// a single rename; its backups outlive the job and are never consumed by rollback.
@@ -687,11 +688,8 @@ public final class SolverAcceptance {
       else if (seal != null) host.guardedCommitted();
       retire();
     } catch (IOException cleanup) {
-      System.getLogger(SolverAcceptance.class.getName())
-          .log(
-              System.Logger.Level.WARNING,
-              "The result is committed; its journal could not be retired.",
-              cleanup);
+      LoggerFactory.getLogger(SolverAcceptance.class)
+          .warn("The result is committed; its journal could not be retired.", cleanup);
     }
   }
 

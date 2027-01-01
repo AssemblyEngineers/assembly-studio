@@ -8,8 +8,11 @@ import java.util.function.BiConsumer;
 import java.util.function.Function;
 import java.util.function.Predicate;
 import javax.swing.SwingUtilities;
+import org.assemblyengine.studio.diagnostics.TraceOnly;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.jspecify.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /// The elements whose solve sets the selected element, when it has none of its own.
 ///
@@ -17,7 +20,7 @@ import org.jspecify.annotations.Nullable;
 /// for the latest lookup, the engine still reads the same world snapshot, and the window is open,
 /// so a slow answer never names solvers for an element no longer selected.
 public final class SolveOwnerLookup {
-  private static final System.Logger LOG = System.getLogger(SolveOwnerLookup.class.getName());
+  private static final Logger LOG = LoggerFactory.getLogger(SolveOwnerLookup.class);
 
   /// What to look up: the selected declaration, and the snapshot its reply was read from.
   public record Lookup(String element, Path file, String snapshot) {}
@@ -91,16 +94,13 @@ public final class SolveOwnerLookup {
   }
 
   // The selection shows no solvers, as when none were found. The element's name and the message
-  // can carry design text, so only the kind of failure is recorded.
+  // can carry design text, so the message is left out.
   private static void logFailure(Throwable failure) {
     var cause =
         failure instanceof CompletionException wrapped && wrapped.getCause() != null
             ? wrapped.getCause()
             : failure;
-    LOG.log(
-        System.Logger.Level.WARNING,
-        "Studio couldn’t look up the elements that solve the selection: {0}",
-        cause.getClass().getName());
+    LOG.warn("Studio couldn’t look up the elements that solve the selection", TraceOnly.of(cause));
   }
 
   /// Drops any answer still on its way.

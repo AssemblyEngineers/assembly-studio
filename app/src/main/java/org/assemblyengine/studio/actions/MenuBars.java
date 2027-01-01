@@ -54,6 +54,7 @@ import org.assemblyengine.studio.ui.DialogScaffold;
 import org.assemblyengine.studio.ui.ProblemDetails;
 import org.fife.ui.rsyntaxtextarea.RSyntaxTextArea;
 import org.jspecify.annotations.Nullable;
+import org.slf4j.LoggerFactory;
 
 /// Builds a window's menu bar.
 ///
@@ -226,7 +227,8 @@ public final class MenuBars {
         addListener.invoke(null, frame, listener);
         root.putClientProperty(FULL_SCREEN, false);
       } catch (ReflectiveOperationException unavailable) {
-        System.err.println("Studio could not track full screen: " + unavailable);
+        LoggerFactory.getLogger(MenuBars.class)
+            .warn("Studio could not track full screen: {}", unavailable.toString());
       }
     }
 

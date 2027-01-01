@@ -25,11 +25,14 @@ import java.util.function.BiFunction;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 import org.assemblyengine.studio.artifacts.RecordLimits;
+import org.assemblyengine.studio.diagnostics.TraceOnly;
 import org.jspecify.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /** Retains bounded local process observations independently of any workspace view. */
 public final class MutationRuns {
-  private static final System.Logger LOG = System.getLogger(MutationRuns.class.getName());
+  private static final Logger LOG = LoggerFactory.getLogger(MutationRuns.class);
 
   public interface Command {
     ProcessRunner.Result run(Invocation invocation);
@@ -320,7 +323,7 @@ public final class MutationRuns {
         evidence = inspectEvidence(observation, full);
         outcome = full.kept();
       } catch (Throwable e) {
-        LOG.log(System.Logger.Level.ERROR, "Could not read a world command result", e);
+        LOG.error("Could not read a world command result", TraceOnly.of(e));
         reportRead = full != null;
         if (!reportRead && e instanceof OutOfMemoryError) outputTooLarge = true;
         outcome = MutationOutcome.unread(observation);
@@ -385,7 +388,7 @@ public final class MutationRuns {
             execution.unexpectedFailure());
       } catch (Throwable e) {
         // Keeping it all costs memory. Not settling would keep the site.
-        LOG.log(System.Logger.Level.ERROR, "Could not shorten the output of a world command", e);
+        LOG.error("Could not shorten the output of a world command", TraceOnly.of(e));
         outputCut = false;
         return execution;
       }
@@ -592,8 +595,7 @@ public final class MutationRuns {
     synchronized (this) {
       awaitingHandoff.remove(run);
     }
-    if (failure != null)
-      LOG.log(System.Logger.Level.ERROR, "Could not deliver world command result", failure);
+    if (failure != null) LOG.error("Could not deliver world command result", TraceOnly.of(failure));
   }
 
   public synchronized List<Run> history(Path site) {

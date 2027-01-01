@@ -18,6 +18,7 @@ import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import org.assemblyengine.studio.ManualEngineTimer;
 import org.assemblyengine.studio.ThreadErrorGuard;
+import org.assemblyengine.studio.diagnostics.CapturedLog;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -55,13 +56,12 @@ class WriterErrorTest {
     ready();
     serve.failWrite(new OutOfMemoryError(THROWN));
 
-    try (var diagnostics = new CapturedDiagnostics()) {
-      assertEnded(new OutOfMemoryError(THROWN), MEMORY);
-      diagnostics.await(
-          "engine write failed generation="
-              + server.connectionGeneration()
-              + " error=OutOfMemoryError");
-    }
+    var log = new CapturedLog();
+    assertEnded(new OutOfMemoryError(THROWN), MEMORY);
+    log.await(
+        "engine write failed generation="
+            + server.connectionGeneration()
+            + " error=OutOfMemoryError");
   }
 
   @Test

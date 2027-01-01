@@ -5,6 +5,7 @@ import static java.util.Objects.requireNonNull;
 import java.util.concurrent.CompletionException;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.diagnostics.StudioDiagnostics;
+import org.assemblyengine.studio.diagnostics.TraceOnly;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.serve.JobClient;
 import org.assemblyengine.studio.serve.ServeChannel;
@@ -133,7 +134,7 @@ final class SolveOrder {
       unsupported = connection;
       return new Answer.Unsupported();
     }
-    StudioDiagnostics.record("The solve order could not be listed: " + cause);
+    StudioDiagnostics.warn("The solve order could not be listed", TraceOnly.of(cause));
     var why = "Studio couldn’t list the elements.";
     return new Answer.Failed(refusal == null ? why : why + " " + refusal.describe());
   }

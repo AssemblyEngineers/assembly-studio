@@ -5,7 +5,6 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.awt.EventQueue;
-import java.io.File;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Path;
@@ -29,17 +28,12 @@ class PipeShutdownTest {
   }
 
   private static void runFixture(String mode, int expected, int seconds) throws Exception {
-    var classPath =
-        Path.of(Fixture.class.getProtectionDomain().getCodeSource().getLocation().toURI())
-            + File.pathSeparator
-            + Path.of(
-                QuitCoordinator.class.getProtectionDomain().getCodeSource().getLocation().toURI());
     var jvm =
         new ProcessBuilder(
                 Path.of(System.getProperty("java.home"), "bin", "java").toString(),
                 "-Djava.awt.headless=true",
                 "-cp",
-                classPath,
+                System.getProperty("studio.test.classpath"),
                 Fixture.class.getName(),
                 mode)
             .redirectError(ProcessBuilder.Redirect.INHERIT)

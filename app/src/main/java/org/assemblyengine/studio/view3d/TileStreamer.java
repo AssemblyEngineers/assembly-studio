@@ -38,6 +38,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
+import org.assemblyengine.studio.diagnostics.TraceOnly;
 import org.assemblyengine.studio.serve.SceneClient;
 import org.assemblyengine.studio.serve.SceneClient.TileRef;
 import org.assemblyengine.studio.serve.SceneClient.Tiles;
@@ -45,6 +46,7 @@ import org.assemblyengine.studio.serve.SceneClient.TilesRequest;
 import org.assemblyengine.studio.serve.SceneTile;
 import org.assemblyengine.studio.serve.ServeError;
 import org.jspecify.annotations.Nullable;
+import org.slf4j.LoggerFactory;
 
 /// Streams scene tiles at the detail level needed for the current view.
 ///
@@ -1562,7 +1564,8 @@ public final class TileStreamer implements SceneSource, AutoCloseable {
     try {
       listener.run();
     } catch (RuntimeException failure) {
-      failure.printStackTrace();
+      LoggerFactory.getLogger(TileStreamer.class)
+          .warn("A 3D view listener failed", TraceOnly.of(failure));
     }
   }
 }

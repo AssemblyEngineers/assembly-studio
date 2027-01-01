@@ -14,7 +14,8 @@ import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-/// Keeps dialog, button, tab, panel, row and pane layout policy in the shared interface primitives.
+/// Keeps dialog, button, tab, panel, row and pane layout policy in the shared interface primitives,
+/// and logging in Studio's log.
 class InterfaceGuardTest {
   private static final String UI = "org/assemblyengine/studio/ui/";
 
@@ -33,6 +34,8 @@ class InterfaceGuardTest {
               + "|TABBED_PANE_(TAB_(TYPE|HEIGHT|INSETS|WIDTH_MODE)|MINIMUM_TAB_WIDTH)");
   private static final Pattern TAB_SUBCLASS =
       Pattern.compile("extends\\s+(javax\\.swing\\.)?JTabbedPane\\b");
+
+  private static final Pattern JDK_LOGGER = Pattern.compile("System\\.(Logger|getLogger)\\b");
 
   /// A straight apostrophe inside a word, in a string.
   private static final Pattern APOSTROPHE =
@@ -141,6 +144,12 @@ class InterfaceGuardTest {
         "Write ’ in text people read");
   }
 
+  /// The JDK's own logger prints past Studio's log.
+  @Test
+  void nothingUsesTheJdksLogger() throws Exception {
+    assertEquals(List.of(), violations(JDK_LOGGER), "Log through SLF4J, which writes Studio's log");
+  }
+
   @Test
   void builtInPanesUseTheirSharedPrimitives() throws Exception {
     var found = new ArrayList<String>();
@@ -181,6 +190,8 @@ class InterfaceGuardTest {
           Object i = new StudioPanel();
           String j = "Studio couldn't" + "a shell's ' quote";
           String k = "Studio couldn’t" + "sh -c 'ae'";
+          Object l = System.getLogger("x");
+          System.Logger m;
           // a comment about JOptionPane and new JButton("x") is not code
           /// nor is this one, about SimpleDateFormat
         }
@@ -193,6 +204,7 @@ class InterfaceGuardTest {
     assertEquals(1, count(TAB_SUBCLASS, dir));
     assertEquals(4, count(PANEL, dir));
     assertEquals(1, count(APOSTROPHE, dir));
+    assertEquals(2, count(JDK_LOGGER, dir));
     assertTrue(!code("  // JOptionPane here\n  int x;").contains("JOptionPane"));
   }
 

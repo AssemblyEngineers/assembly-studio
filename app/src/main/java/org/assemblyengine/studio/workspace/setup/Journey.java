@@ -40,6 +40,7 @@ import org.assemblyengine.studio.workspace.run.RunLog;
 import org.assemblyengine.studio.workspace.setup.ReviewedDestination.Inspection.Problem;
 import org.assemblyengine.studio.workspace.site.SiteMemory;
 import org.jspecify.annotations.Nullable;
+import org.slf4j.LoggerFactory;
 
 /// What a person has chosen so far on the way from a server to a site, and what the steps use to
 /// ask for more: the Engine to run, the dialogs, and the Run pane's log.
@@ -332,8 +333,8 @@ final class Journey {
           .setSiteTrustObserved(real, true)
           .exceptionally(failure -> {
             // This window's preferences still hold the answer; a later run of Studio asks.
-            System.getLogger(Journey.class.getName())
-                .log(System.Logger.Level.WARNING, "Could not save trust for " + real, failure);
+            LoggerFactory.getLogger(Journey.class)
+                .warn("Could not save trust for {}", real, failure);
             return null;
           });
       return true;

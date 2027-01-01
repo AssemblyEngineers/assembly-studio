@@ -15,6 +15,7 @@ import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.DialogScaffold;
 import org.assemblyengine.studio.ui.ProblemDetails;
+import org.slf4j.LoggerFactory;
 
 /// Recovery copies never overwrite design files. The emergency dialog has its own JVM and EDT,
 /// because posting a dialog to the blocked application's EDT cannot offer a way out.
@@ -72,11 +73,10 @@ public final class ExtensionRecovery {
           "Studio couldn’t save recovery copies. Recover unsaved work before restarting Studio.";
       details = ExtensionCalls.details(failure);
       recovered = false;
-      System.getLogger(ExtensionRecovery.class.getName())
-          .log(System.Logger.Level.ERROR, message, failure);
+      LoggerFactory.getLogger(ExtensionRecovery.class).error(message, failure);
     }
-    System.getLogger(ExtensionRecovery.class.getName())
-        .log(System.Logger.Level.ERROR, stall.extension().name() + ": " + message + "\n" + details);
+    LoggerFactory.getLogger(ExtensionRecovery.class)
+        .error("{}: {}\n{}", stall.extension().name(), message, details);
     if (GraphicsEnvironment.isHeadless()) return;
     try {
       Process process =
@@ -98,8 +98,8 @@ public final class ExtensionRecovery {
       ChildProcesses.shared()
           .register("Extension recovery", process, ChildProcesses.StopStrategy.closeInput());
     } catch (IOException | RuntimeException failure) {
-      System.getLogger(ExtensionRecovery.class.getName())
-          .log(System.Logger.Level.ERROR, "Could not open the extension recovery dialog.", failure);
+      LoggerFactory.getLogger(ExtensionRecovery.class)
+          .error("Could not open the extension recovery dialog.", failure);
     }
   }
 

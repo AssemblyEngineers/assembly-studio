@@ -74,7 +74,7 @@ final class MutationRecoveryStore {
 
   void reportSaveFailure() {
     saveFailed = true;
-    StudioDiagnostics.record("Could not save an uncertain world command in the settings folder");
+    StudioDiagnostics.warn("Could not save an uncertain world command in the settings folder");
   }
 
   void remember(MutationRecovery recovery) {

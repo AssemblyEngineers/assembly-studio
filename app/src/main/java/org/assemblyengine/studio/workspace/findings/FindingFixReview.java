@@ -423,7 +423,7 @@ final class FindingFixReview implements AutoCloseable {
     try {
       return prepare(finding, file, buffer, expected, reply);
     } catch (RuntimeException | Error failure) {
-      StudioDiagnostics.record("finding fix not read error=" + failure.getClass().getSimpleName());
+      StudioDiagnostics.warn("finding fix not read error=" + failure.getClass().getSimpleName());
       return Prepared.excluded(finding, file, NOT_CHECKED);
     }
   }

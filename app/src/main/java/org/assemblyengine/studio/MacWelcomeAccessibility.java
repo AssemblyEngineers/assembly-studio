@@ -25,7 +25,7 @@ final class MacWelcomeAccessibility {
     try {
       AppKit.enqueue();
     } catch (Throwable failure) {
-      StudioDiagnostics.record("Could not name native welcome controls: " + failure);
+      StudioDiagnostics.warn("Could not name native welcome controls: " + failure);
     }
   }
 
@@ -95,7 +95,7 @@ final class MacWelcomeAccessibility {
           name(window, 2, "Zoom window", scratch);
         }
       } catch (Throwable failure) {
-        StudioDiagnostics.record("Could not name native welcome controls: " + failure);
+        StudioDiagnostics.warn("Could not name native welcome controls: " + failure);
       }
     }
 

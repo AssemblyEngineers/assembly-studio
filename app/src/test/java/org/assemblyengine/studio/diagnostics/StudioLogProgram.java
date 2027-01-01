@@ -13,6 +13,7 @@ final class StudioLogProgram {
   public static void main(String[] args) throws Exception {
     StudioLog.start();
     if (args[0].equals("prints")) print();
+    if (args[0].equals("stalls")) stall();
     if (!args[0].equals("events")) throw new IllegalStateException("no first window");
     SwingUtilities.invokeLater(() -> {
       throw new IllegalStateException("no first window");
@@ -20,6 +21,27 @@ final class StudioLogProgram {
     // The event thread has handled the failure once it runs a later event.
     SwingUtilities.invokeAndWait(() -> {});
     System.exit(0);
+  }
+
+  /// Holds the event thread once briefly and once long enough to be a freeze.
+  private static void stall() throws Exception {
+    StudioDiagnostics.start();
+    StudioDiagnostics.observeEdt();
+    hold(50);
+    hold(4_000);
+    // The watchdog looks every 100 ms.
+    Thread.sleep(1_000);
+    System.exit(0);
+  }
+
+  private static void hold(long millis) throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      try {
+        Thread.sleep(millis);
+      } catch (InterruptedException interrupted) {
+        Thread.currentThread().interrupt();
+      }
+    });
   }
 
   private static void print() {

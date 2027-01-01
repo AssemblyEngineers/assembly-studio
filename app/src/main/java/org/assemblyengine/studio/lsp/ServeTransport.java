@@ -15,6 +15,7 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
 import org.assemblyengine.studio.diagnostics.StudioDiagnostics;
+import org.assemblyengine.studio.diagnostics.TraceOnly;
 import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.lifecycle.ChildProcesses;
 import org.assemblyengine.studio.lsp.LanguageServerSession.Inspection;
@@ -367,6 +368,7 @@ final class ServeTransport implements SiteSuccession.Member {
     try {
       body = encode(message);
     } catch (IllegalArgumentException failure) {
+      logUnsent(failure);
       owner.broken(this, String.valueOf(failure.getMessage()));
       return false;
     }
@@ -416,6 +418,7 @@ final class ServeTransport implements SiteSuccession.Member {
     var displaced = offered.displaced();
     if (displaced != null) Thread.ofVirtual().start(displaced.dropped());
     if (!offered.accepted()) {
+      StudioDiagnostics.warn("engine output queue is full generation=" + epoch);
       owner.broken(this, "Language server output queue is full");
       return false;
     }
@@ -423,11 +426,17 @@ final class ServeTransport implements SiteSuccession.Member {
       try {
         writer.execute(this::drain);
       } catch (RejectedExecutionException rejected) {
+        StudioDiagnostics.warn("engine writer is no longer available generation=" + epoch);
         owner.broken(this, "The engine writer is no longer available");
         return false;
       }
     }
     return true;
+  }
+
+  /// The message of such a failure can quote what was being sent, so only its trace is logged.
+  private void logUnsent(RuntimeException failure) {
+    StudioDiagnostics.warn("engine message not sent generation=" + epoch, TraceOnly.of(failure));
   }
 
   private void drain() {
@@ -438,6 +447,7 @@ final class ServeTransport implements SiteSuccession.Member {
         write(next.get());
       }
     } catch (RuntimeException e) {
+      logUnsent(e);
       owner.broken(this, "Unable to write to the language server: " + e.getMessage());
     } catch (Error error) {
       // The outbox still counts this thread as draining, so nothing more would ever be sent.

@@ -39,7 +39,7 @@ public final class CloseWrites {
         .start(() ->
             await(
                 Duration.ofMillis(QuitCoordinator.CLEANUP_TIMEOUT_MILLIS),
-                StudioDiagnostics::record));
+                StudioDiagnostics::warn));
   }
 
   private void reportSlow(String operation) {

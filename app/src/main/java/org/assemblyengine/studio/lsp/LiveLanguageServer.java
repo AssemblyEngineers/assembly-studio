@@ -39,6 +39,7 @@ import org.assemblyengine.studio.contracts.DesignFiles;
 import org.assemblyengine.studio.contracts.NewerWorld;
 import org.assemblyengine.studio.contracts.SitePath;
 import org.assemblyengine.studio.diagnostics.StudioDiagnostics;
+import org.assemblyengine.studio.diagnostics.TraceOnly;
 import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.lifecycle.ChildProcesses;
 import org.assemblyengine.studio.lsp.CheckProgress.RefreshStamp;
@@ -129,7 +130,7 @@ public final class LiveLanguageServer implements LanguageServer {
       new ServeTransport.Owner() {
         @Override
         public void broken(ServeTransport target, String message) {
-          fail(target, message);
+          fail(target, message, null);
         }
 
         @Override
@@ -678,11 +679,13 @@ public final class LiveLanguageServer implements LanguageServer {
       if (refusal != null) notices.startupRefused(reason, refusal);
       else notices.startupFailed(reason);
       state = State.STOPPED;
-      StudioDiagnostics.record(
+      var words =
           "engine startup failed generation="
               + target.epoch()
               + " pid="
-              + (target.process() == null ? "not started" : target.process().pid()));
+              + (target.process() == null ? "not started" : target.process().pid());
+      if (failure == null) StudioDiagnostics.warn(words);
+      else StudioDiagnostics.warn(words, TraceOnly.of(failure));
     }
     if (target.process() != null) kill(target.process());
     changed();
@@ -749,7 +752,7 @@ public final class LiveLanguageServer implements LanguageServer {
     } catch (IOException | RuntimeException e) {
       if (spawned == null) target.ended().complete(null);
       else if (target.process() == null) kill(spawned);
-      StudioDiagnostics.record("engine startup error type=" + e.getClass().getSimpleName());
+      StudioDiagnostics.warn("engine startup error type=" + e.getClass().getSimpleName());
       startupFailed(target, START_FAILURE, e);
     }
   }
@@ -902,7 +905,7 @@ public final class LiveLanguageServer implements LanguageServer {
     } catch (EOFException e) {
       if (!target.terminal()) kill(p);
     } catch (IOException | RuntimeException e) {
-      fail(target, "Invalid language server frame: " + e.getMessage());
+      fail(target, "Invalid language server frame: " + e.getMessage(), e);
     }
   }
 
@@ -932,7 +935,7 @@ public final class LiveLanguageServer implements LanguageServer {
       if (params == null && method.equals("ae/resync")) resync(target.epoch());
       else handler.accept(obj(params), target.epoch());
     } catch (RuntimeException malformed) {
-      fail(target, "Invalid " + method + ": " + malformed.getMessage());
+      fail(target, "Invalid " + method + ": " + malformed.getMessage(), malformed);
     }
   }
 
@@ -1060,8 +1063,10 @@ public final class LiveLanguageServer implements LanguageServer {
         // publishedText found a status.
         askAgain = refused != null && progress.askAgain(Objects.requireNonNull(status).compile());
         if (refused != null && !askAgain) recordCompileStop(stop, details(params), epoch);
+        // The reason as Studio knows it, since the reply's own word is the engine's text.
         StudioDiagnostics.record(
-            "engine compile process ended between checks reason=" + params.get("reason"));
+            "engine compile process ended between checks reason="
+                + Objects.requireNonNullElse(stop.word(), "unknown"));
       } else {
         recordCompileStop(stop, details(params), epoch);
         askAgain = stop.checksAgainByItself();
@@ -1179,7 +1184,8 @@ public final class LiveLanguageServer implements LanguageServer {
       changed();
       refreshElements(epoch, false);
     } catch (RuntimeException malformed) {
-      if (target.epoch() == epoch) fail(target, "Invalid diagnostic: " + malformed.getMessage());
+      if (target.epoch() == epoch)
+        fail(target, "Invalid diagnostic: " + malformed.getMessage(), malformed);
     }
   }
 
@@ -1298,7 +1304,7 @@ public final class LiveLanguageServer implements LanguageServer {
 
   private synchronized void rejectElementView(RefreshStamp stamp, RuntimeException malformed) {
     if (currentRefresh(stamp) && process != null)
-      fail("Invalid elements response: " + malformed.getMessage());
+      fail(transport, "Invalid elements response: " + malformed.getMessage(), malformed);
   }
 
   private synchronized boolean publishElementView(RefreshStamp stamp, ElementSnapshot view) {
@@ -1809,10 +1815,6 @@ public final class LiveLanguageServer implements LanguageServer {
     ChildProcesses.shared().killAsync(p);
   }
 
-  private void fail(String message) {
-    fail(transport, message);
-  }
-
   /// Ends the connection for an `Error` in reading it, handling what it said or writing to it.
   /// Studio doesn't start the engine again by itself: the next connection asks for the same things,
   /// so the same message would fail it the same way.
@@ -1830,13 +1832,14 @@ public final class LiveLanguageServer implements LanguageServer {
       }
     }
     // Recorded for a connection already given up too, since the error is Studio's own.
-    StudioDiagnostics.record(
+    StudioDiagnostics.warn(
         "engine "
             + (writing ? "write" : "read")
             + " failed generation="
             + target.epoch()
             + " error="
-            + error.getClass().getSimpleName());
+            + error.getClass().getSimpleName(),
+        TraceOnly.of(error));
     // Ends what the process started.
     if (p != null) kill(p);
   }
@@ -1858,7 +1861,7 @@ public final class LiveLanguageServer implements LanguageServer {
 
   /// A connection broke. Starts on another thread, since a write fails on the writer thread and an
   /// enqueue may fail under this lock, and ends the process if `target` is still current.
-  private void fail(ServeTransport target, String message) {
+  private void fail(ServeTransport target, String message, @Nullable Throwable cause) {
     if (target == null || target.terminal() || target.retiring()) return;
     Thread.ofVirtual()
         .start(() -> {
@@ -1866,6 +1869,10 @@ public final class LiveLanguageServer implements LanguageServer {
           synchronized (this) {
             if (target != transport || target.terminal() || target.retiring()) return;
             output.append(target.epoch(), message);
+            // The message can quote a reply, so the log takes only what threw it.
+            var words = "engine connection failed generation=" + target.epoch();
+            if (cause == null) StudioDiagnostics.warn(words);
+            else StudioDiagnostics.warn(words, TraceOnly.of(cause));
             target.abandon();
             p = target.process();
           }
