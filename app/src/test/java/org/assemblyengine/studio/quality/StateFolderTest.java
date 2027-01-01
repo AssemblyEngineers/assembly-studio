@@ -71,8 +71,9 @@ class StateFolderTest {
   void newStatePathsUseTheOpenScope() throws Exception {
     var remaining = new HashMap<>(REVIEWED);
     var unexpected = new ArrayList<String>();
+    var project = Path.of(System.getProperty("studio.root"));
     for (var module : List.of("", "app", "studio-api", "studio-testkit")) {
-      var root = Path.of(module, "src/main/java/org/assemblyengine/studio");
+      var root = project.resolve(module).resolve("src/main/java/org/assemblyengine/studio");
       try (var files = Files.walk(root)) {
         for (var file : files.filter(path -> path.toString().endsWith(".java")).toList()) {
           var name = root.relativize(file).toString().replace('\\', '/').replace(".java", "");
