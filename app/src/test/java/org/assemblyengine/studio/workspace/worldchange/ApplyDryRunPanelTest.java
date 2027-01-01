@@ -10,9 +10,11 @@ import java.awt.Component;
 import java.awt.Container;
 import java.awt.Point;
 import java.awt.image.BufferedImage;
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -28,12 +30,17 @@ import javax.swing.Timer;
 import org.assemblyengine.studio.cli.CommandReport;
 import org.assemblyengine.studio.cli.Engine;
 import org.assemblyengine.studio.cli.Invocation;
+import org.assemblyengine.studio.lsp.LanguageContext;
+import org.assemblyengine.studio.settings.SiteState;
+import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.BlockedButtons;
 import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.CommandBlock;
 import org.assemblyengine.studio.ui.DialogScaffold;
+import org.assemblyengine.studio.workspace.command.CommandDefaults;
+import org.assemblyengine.studio.workspace.command.CommandForm;
 import org.assemblyengine.studio.workspace.command.CommandTestHooks;
 import org.assemblyengine.studio.workspace.command.LocalCommandPanel;
 import org.assemblyengine.studio.workspace.site.WorkspaceEngine;
@@ -126,8 +133,7 @@ class ApplyDryRunPanelTest {
 
   @Test
   void savedReferencePrefillsWithoutRunning() throws Exception {
-    var preferences =
-        new org.assemblyengine.studio.settings.StudioPreferences(temporary.resolve("preferences"));
+    var preferences = new StudioPreferences(temporary.resolve("preferences"));
     Path config = temporary.resolve("servers.json");
     java.nio.file.Files.writeString(
         config,
@@ -301,15 +307,7 @@ class ApplyDryRunPanelTest {
                       true,
                       "sites",
                       List.of(site.toString())))));
-      var defaults =
-          CommandTestHooks.loadDefaults(
-              fixture.scope(),
-              new org.assemblyengine.studio.settings.StudioPreferences(
-                  temporary.resolve("preferences")),
-              new org.assemblyengine.studio.lsp.LanguageContext(0, null, null),
-              org.assemblyengine.studio.settings.SiteState.empty()
-                  .withServers(config, "offline", null),
-              java.util.Set.of(org.assemblyengine.studio.workspace.command.CommandForm.DRY_RUN));
+      var defaults = offlineDefaults(fixture, config);
       SwingUtilities.invokeAndWait(() -> {
         var p =
             LocalCommandPanel.withEngine(
@@ -362,6 +360,16 @@ class ApplyDryRunPanelTest {
         if (panel.get() != null) panel.get().close();
       });
     }
+  }
+
+  private CommandDefaults offlineDefaults(EarthworksPlanFixture fixture, Path config)
+      throws IOException {
+    return CommandTestHooks.loadDefaults(
+        fixture.scope(),
+        new StudioPreferences(temporary.resolve("preferences")),
+        new LanguageContext(0, null, null),
+        SiteState.empty().withServers(config, "offline", null),
+        Set.of(CommandForm.DRY_RUN));
   }
 
   @Test
