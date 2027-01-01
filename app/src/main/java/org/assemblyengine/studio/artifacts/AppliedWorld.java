@@ -284,46 +284,78 @@ public final class AppliedWorld {
     var manifest = scope.manifests().resolve(digest + ".json");
     var chunks = new HashMap<List<?>, Map<?, ?>>();
     int[] left = {MAX_SNAPSHOT_BYTES};
-    if (!Files.isRegularFile(manifest, LinkOption.NOFOLLOW_LINKS))
-      return volume(snapshot(scope, digest, left), chunks);
-    Volume volume = null;
-    for (var tile :
-        (List<?>)
-            Objects.requireNonNull(
-                json(manifest, left, scope.format() == null ? null : digest).get("tiles"))) {
-      var name = SiteArtifacts.digest(((Map<?, ?>) tile).get("digest"));
-      if (name == null) throw new IOException("A tile names no snapshot.");
-      var next = volume(snapshot(scope, name, left), chunks);
-      if (volume != null
-          && (!volume.dimension().equals(next.dimension())
-              || volume.minY() != next.minY()
-              || volume.height() != next.height()))
-        throw new IOException("The tiles are not of one world.");
-      volume = next;
+    if (!Files.isRegularFile(manifest, LinkOption.NOFOLLOW_LINKS)) {
+      var capture = snapshot(scope, digest, left);
+      addChunks(capture, chunks);
+      return volume(capture, chunks);
     }
-    if (volume == null) throw new IOException("The manifest has no tiles.");
-    return volume;
+    var listing = json(manifest, left, scope.format() == null ? null : digest);
+    for (var tile : (List<?>) Objects.requireNonNull(listing.get("tiles"))) {
+      var entry = (Map<?, ?>) tile;
+      var name = SiteArtifacts.digest(entry.get("digest"));
+      if (name == null) throw new IOException("A tile names no snapshot.");
+      var capture = snapshot(scope, name, left);
+      if (!Objects.equals(entry.get("box"), capture.get("box"))
+          || !Objects.equals(listing.get("dimension"), capture.get("dimension"))
+          || !Objects.equals(listing.get("height"), capture.get("height"))
+          || !Objects.equals(listing.get("min_y"), capture.get("min_y")))
+        throw new IOException("The tile does not match its manifest.");
+      addChunks(capture, chunks);
+    }
+    if (chunks.isEmpty()) throw new IOException("The manifest has no tiles.");
+    return volume(listing, chunks);
   }
 
-  private static Volume volume(Map<?, ?> snapshot, Map<List<?>, Map<?, ?>> chunks) {
-    // holds() takes the throw for a member left out as proving nothing.
+  private static Volume volume(Map<?, ?> source, Map<List<?>, Map<?, ?>> chunks) {
+    return new Volume(
+        Objects.requireNonNull(source.get("dimension")),
+        (Long) Objects.requireNonNull(source.get("min_y")),
+        (Long) Objects.requireNonNull(source.get("height")),
+        chunks);
+  }
+
+  /// Every position must be inside the box and unique. With exactly its area in chunks, that proves
+  /// coverage without allocating a grid from the declared size.
+  private static void addChunks(Map<?, ?> snapshot, Map<List<?>, Map<?, ?>> chunks) {
+    var box = (Map<?, ?>) Objects.requireNonNull(snapshot.get("box"));
+    long cx = (Long) Objects.requireNonNull(box.get("cx"));
+    long cz = (Long) Objects.requireNonNull(box.get("cz"));
+    long width = (Long) Objects.requireNonNull(box.get("count_x"));
+    long depth = (Long) Objects.requireNonNull(box.get("count_z"));
+    var entries = (List<?>) Objects.requireNonNull(snapshot.get("chunks"));
+    if (width <= 0
+        || depth <= 0
+        || width > entries.size()
+        || depth > entries.size()
+        || width * depth != entries.size()) throw new IllegalArgumentException("Incomplete box.");
     long height = (Long) Objects.requireNonNull(snapshot.get("height"));
-    for (var item : (List<?>) Objects.requireNonNull(snapshot.get("chunks"))) {
+    for (var item : entries) {
       var chunk = (Map<?, ?>) item;
+      var position = (List<?>) Objects.requireNonNull(chunk.get("chunk"));
+      if (position.size() != 2
+          || !inside(position.get(0), cx, width)
+          || !inside(position.get(1), cz, depth))
+        throw new IllegalArgumentException("Invalid chunk.");
       if (!"ok".equals(chunk.get("status"))) throw new IllegalArgumentException("Unread chunk.");
       checkRuns(chunk, height);
-      if (chunks.put((List<?>) chunk.get("chunk"), chunk) != null)
+      if (chunks.put(position, chunk) != null)
         throw new IllegalArgumentException("Duplicate chunk.");
     }
-    return new Volume(
-        Objects.requireNonNull(snapshot.get("dimension")),
-        (Long) Objects.requireNonNull(snapshot.get("min_y")),
-        height,
-        chunks);
+  }
+
+  private static boolean inside(@Nullable Object value, long start, long count) {
+    return value instanceof Long coordinate
+        && coordinate >= Integer.MIN_VALUE
+        && coordinate <= Integer.MAX_VALUE
+        && coordinate >= start
+        && coordinate - start >= 0
+        && coordinate - start < count;
   }
 
   private static Map<?, ?> snapshot(ArtifactScope scope, String digest, int[] left)
       throws IOException {
+    if (scope.format() != null && WorldSnapshotFacts.read(scope, digest) == null)
+      throw new IOException("Invalid world snapshot.");
     return json(
         scope.snapshots().resolve(digest + ".json"), left, scope.format() == null ? null : digest);
   }

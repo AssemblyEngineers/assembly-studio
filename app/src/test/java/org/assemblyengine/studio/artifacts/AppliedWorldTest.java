@@ -16,8 +16,12 @@ import org.junit.jupiter.api.io.TempDir;
 
 class AppliedWorldTest {
   /// Two chunks of one layer each: stone under air.
+  private static final String BOX = "{\"count_x\":2,\"count_z\":1,\"cx\":0,\"cz\":0}";
+
   private static final String WORLD =
-      "{\"chunks\":["
+      "{\"box\":"
+          + BOX
+          + ",\"chunks\":["
           + chunk(0)
           + ","
           + chunk(1)
@@ -99,6 +103,46 @@ class AppliedWorldTest {
   }
 
   @Test
+  void aTileMustMatchItsManifestEvenIfBothCapturesUseTheSameWrongNamespace() throws IOException {
+    var after = BuiltSnapshots.save(site, BEFORE, List.of(DECK, CLEARED));
+    var manifests = Files.createDirectories(site.resolve(".ae/manifests"));
+    var before = "c".repeat(64);
+    var fetched = "d".repeat(64);
+    for (var wrong :
+        List.of("minecraft:the_nether", "\"height\":32", "\"min_y\":-16", "\"cx\":1")) {
+      var original =
+          switch (wrong) {
+            case "minecraft:the_nether" -> "minecraft:overworld";
+            case "\"height\":32" -> "\"height\":16";
+            case "\"min_y\":-16" -> "\"min_y\":0";
+            default -> "\"cx\":0";
+          };
+      Files.writeString(
+          manifests.resolve(before + ".json"), manifest(BEFORE).replace(original, wrong));
+      Files.writeString(
+          manifests.resolve(fetched + ".json"), manifest(after).replace(original, wrong));
+      assertFalse(AppliedWorld.holds(site, "deck", before, fetched), wrong);
+    }
+  }
+
+  @Test
+  void bothCapturesMustCoverEveryPositionInTheirBox() throws IOException {
+    var after = BuiltSnapshots.save(site, BEFORE, List.of(DECK, CLEARED));
+    var snapshots = site.resolve(".ae/snapshots");
+    var fetched = Files.readString(snapshots.resolve(after + ".json"));
+    for (var wrong : List.of("[1]", "[1,0,0]", "[2,0]", "[0,0]", "[1,\"0\"]", "")) {
+      for (var digest : List.of(BEFORE, after)) {
+        var text = digest.equals(BEFORE) ? WORLD : fetched;
+        var invalid =
+            wrong.isEmpty() ? text.replace("," + chunk(1), "") : text.replace("[1,0]", wrong);
+        assertFalse(invalid.equals(text));
+        Files.writeString(snapshots.resolve(digest + ".json"), invalid);
+      }
+      assertFalse(AppliedWorld.holds(site, "deck", BEFORE, after), wrong);
+    }
+  }
+
+  @Test
   void anUnreadNeighborCannotProveTheBuildEvenWhenUnchanged() throws IOException {
     var after = BuiltSnapshots.save(site, BEFORE, List.of(DECK, CLEARED));
     for (var digest : List.of(BEFORE, after)) {
@@ -133,9 +177,6 @@ class AppliedWorldTest {
         CanonicalJson.encode(
             Json.parse(
                 WORLD
-                    .replace(
-                        "\"chunks\"",
-                        "\"box\":{\"count_x\":2,\"count_z\":1,\"cx\":0,\"cz\":0},\"chunks\"")
                     .replace("{\"block\":\"minecraft:stone\",\"properties\":{}},", "")
                     .replace("0,256,1,3840", "0,4096")
                     .replace("\"tick\":1", "\"tick\":99")));
@@ -183,6 +224,8 @@ class AppliedWorldTest {
 
   private static String manifest(String tile) {
     return "{\"dimension\":\"minecraft:overworld\",\"height\":16,\"min_y\":0,\"tick\":1,"
-        + "\"tiles\":[{\"digest\":\"%s\"}]}".formatted(tile);
+        + "\"tiles\":[{\"box\":"
+        + BOX
+        + ",\"digest\":\"%s\"}]}".formatted(tile);
   }
 }
