@@ -1,6 +1,7 @@
 package org.assemblyengine.studio.diagnostics;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
@@ -8,8 +9,11 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledOnOs;
+import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -23,7 +27,7 @@ class StudioLogTest {
   @ParameterizedTest
   @ValueSource(strings = {"main", "events"})
   void anUncaughtExceptionDuringStartIsInTheLogAndStillPrinted(String thread) throws Exception {
-    var ended = run(StudioLogProgram.class.getName(), thread);
+    var ended = run(Map.of(), java(thread));
 
     var failure = "java.lang.IllegalStateException: no first window";
     assertEquals(thread.equals("main") ? 1 : 0, ended.exit());
@@ -37,11 +41,52 @@ class StudioLogTest {
   }
 
   @Test
+  @EnabledOnOs(OS.MAC)
+  void whatAStudioFromTheMacLauncherPrintsIsOnlyInTheLogAndMasked() throws Exception {
+    // The launcher's own file is in it.
+    Files.createDirectories(home.resolve("Library/Logs/Assembly Studio"));
+
+    var ended = launched("prints");
+
+    assertEquals(1, ended.exit());
+    assertEquals("", ended.output());
+    assertEquals(1, ended.errors().lines().count(), ended.errors());
+    assertTrue(ended.errors().startsWith("The log has started."), ended.errors());
+    assertFalse(ended.errors().contains(home.toString()), ended.errors());
+    var log = log();
+    for (var text : List.of("out ~/", "err password=[removed]", "logger ~/", "in ~/", "trace ~/")) {
+      assertTrue(log.contains(text), () -> text + " is missing in " + log);
+    }
+    assertFalse(log.contains(home.toString()), log);
+    assertFalse(log.contains("made-up-key"), log);
+    assertEquals(1, log.split("no first window", -1).length - 1, log);
+  }
+
+  @Test
+  @EnabledOnOs(OS.MAC)
+  void aLauncherWithoutAStudioLogKeepsTheCause() throws Exception {
+    Files.createFile(home.resolve("Library"));
+
+    var ended = launched("main");
+
+    assertEquals(1, ended.exit());
+    assertTrue(ended.errors().startsWith("Exception in thread \"main\" "), ended.errors());
+  }
+
+  @Test
+  void aProgramThatInheritsTheLaunchersVariablePrintsAsUsual() throws Exception {
+    var ended = run(Map.of("STUDIO_LAUNCH_LOG_PID", "1"), java("prints"));
+
+    assertTrue(ended.output().startsWith("out "), ended.output());
+    assertTrue(ended.errors().contains("Exception in thread \"main\" "), ended.errors());
+  }
+
+  @Test
   void aFolderThatCannotBeMadeChangesNothing() throws Exception {
     // A file stands where every system's log folder would go.
     for (var name : List.of("Library", ".local", "AppData")) Files.createFile(home.resolve(name));
 
-    var ended = run(StudioLogProgram.class.getName(), "main");
+    var ended = run(Map.of(), java("main"));
 
     assertEquals(1, ended.exit());
     assertEquals("", ended.output());
@@ -49,22 +94,37 @@ class StudioLogTest {
     assertEquals(1, ended.errors().lines().filter(line -> !line.startsWith("\tat ")).count());
   }
 
-  private Ended run(String... program) throws Exception {
+  /// Runs the program as the Mac launcher does: in the process whose id the variable holds.
+  private Ended launched(String argument) throws Exception {
     var command =
         new ArrayList<>(
-            List.of(
-                Path.of(System.getProperty("java.home"), "bin", "java").toString(),
-                "-Djava.awt.headless=true",
-                "-Duser.home=" + home,
-                "-cp",
-                System.getProperty("java.class.path")));
-    command.addAll(List.of(program));
+            List.of("/bin/sh", "-c", "STUDIO_LAUNCH_LOG_PID=$$ exec \"$@\"", "launcher"));
+    command.addAll(java(argument));
+    return run(Map.of(), command);
+  }
+
+  private List<String> java(String argument) {
+    return List.of(
+        Path.of(System.getProperty("java.home"), "bin", "java").toString(),
+        "-Djava.awt.headless=true",
+        "-Duser.home=" + home,
+        "-cp",
+        System.getProperty("java.class.path"),
+        StudioLogProgram.class.getName(),
+        argument);
+  }
+
+  private Ended run(Map<String, String> variables, List<String> command) throws Exception {
     var output = Files.createTempFile(home, "output", ".txt");
     var errors = Files.createTempFile(home, "errors", ".txt");
     var builder =
         new ProcessBuilder(command).redirectOutput(output.toFile()).redirectError(errors.toFile());
     // Each of these would lead the log out of the test's home folder.
-    builder.environment().keySet().removeAll(List.of("XDG_STATE_HOME", "LOCALAPPDATA"));
+    builder
+        .environment()
+        .keySet()
+        .removeAll(List.of("XDG_STATE_HOME", "LOCALAPPDATA", "STUDIO_LAUNCH_LOG_PID"));
+    builder.environment().putAll(variables);
     var process = builder.start();
     try {
       assertTrue(process.waitFor(30, TimeUnit.SECONDS), "the program did not end");

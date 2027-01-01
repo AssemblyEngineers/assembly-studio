@@ -13,4 +13,4 @@ fi
 # The explicit target opts in to compiling the launcher and signing the bundle.
 ./gradlew -q :installDist "-PmacAppBundle=$bundle"
 echo "Installed $bundle"
-echo "Each launch writes its own log in $logs; runtime.log points at the latest."
+echo "Studio logs to the newest studio-*.log in $logs; runtime.log there says why a start failed."

@@ -1,5 +1,9 @@
 // The log each launch of the app writes, shared by the two launchers. A bundle opened from Finder
-// has no terminal, so what Studio prints goes to a file.
+// has no terminal, so what the process prints goes to a file.
+//
+// Studio masks private details in its own log, and nothing could mask them here. So once that log
+// has started, Studio prints there instead (StudioLog.java). This file keeps what comes before,
+// which is why a start failed, and the little that macOS and Java's own machine code print.
 #pragma once
 
 #include <ctype.h>
@@ -16,7 +20,8 @@
 #include <time.h>
 #include <unistd.h>
 
-enum { RETAINED_LOGS = 10 };
+// The limits of days and bytes are those of Studio's own log.
+enum { RETAINED_LOGS = 10, RETAINED_DAYS = 14, RETAINED_BYTES = 50 * 1000 * 1000 };
 
 static int runtime_log(const struct dirent *entry) {
   const char *name = entry->d_name;
@@ -56,6 +61,16 @@ static void record_latest(const char *latest, const char *directory, const char 
   }
 }
 
+// Whether a finished launch's log is over a limit, given how many newer ones there are and how much
+// they take. Adds its own size to `bytes`.
+static int over_limit(const char *path, int newer, long long *bytes) {
+  struct stat file;
+  if (lstat(path, &file) != 0) return 0;
+  *bytes += file.st_size;
+  return newer >= RETAINED_LOGS || *bytes > RETAINED_BYTES ||
+      time(NULL) - file.st_mtime > RETAINED_DAYS * 24L * 60 * 60;
+}
+
 static void rotate(const char *latest, const char *directory, const char *current) {
   char lock_path[PATH_MAX];
   int length = snprintf(lock_path, sizeof(lock_path), "%s/.runtime-rotation", directory);
@@ -75,13 +90,13 @@ static void rotate(const char *latest, const char *directory, const char *curren
       newest = count > 1 ? entries[count - 2]->d_name : current;
     record_latest(latest, directory, newest);
     int finished = 0;
+    long long bytes = 0;
     for (int i = count - 1; i >= 0; i--) {
       const char *name = entries[i]->d_name;
-      if (strcmp(name, newest) != 0 && !active_launch(name) && ++finished > RETAINED_LOGS) {
-        char old[PATH_MAX];
-        int n = snprintf(old, sizeof(old), "%s/%s", directory, name);
-        if (n >= 0 && (size_t)n < sizeof(old)) unlink(old);
-      }
+      if (strcmp(name, newest) == 0 || active_launch(name)) continue;
+      char old[PATH_MAX];
+      int n = snprintf(old, sizeof(old), "%s/%s", directory, name);
+      if (n >= 0 && (size_t)n < sizeof(old) && over_limit(old, finished++, &bytes)) unlink(old);
     }
   }
   for (int i = 0; i < count; i++) free(entries[i]);
@@ -112,6 +127,11 @@ static void open_launch_log(const char *latest) {
   dup2(log, STDERR_FILENO);
   if (log <= STDERR_FILENO) fcntl(log, F_SETFD, 0);
   if (log > STDERR_FILENO) close(log);
+  // Tells Studio that its output goes to this file. The programs Studio starts inherit the variable
+  // too, and the process id, which Java keeps, tells them that it isn't meant for them.
+  char pid[32];
+  snprintf(pid, sizeof(pid), "%ld", (long)getpid());
+  setenv("STUDIO_LAUNCH_LOG_PID", pid, 1);
   dprintf(STDERR_FILENO, "Studio launcher pid=%ld utc=%sZ stage=native-entry\n", (long)getpid(), time);
   rotate(latest, directory, name);
 }
