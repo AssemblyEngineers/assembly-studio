@@ -1370,9 +1370,23 @@ class NeedsSolveScreenshotTest {
     }
   }
 
+  /// Lays the view out as a window would after every component asked for it. Without a window
+  /// nothing becomes valid, so a component that appears deep inside a panel tells no panel above
+  /// it, and a box layout there keeps the size it took while the component was hidden.
   private static void layout(Container root) {
+    invalidate(root);
+    place(root);
+  }
+
+  private static void invalidate(Container root) {
+    root.invalidate();
+    for (var child : root.getComponents())
+      if (child instanceof Container nested) invalidate(nested);
+  }
+
+  private static void place(Container root) {
     root.doLayout();
-    for (var child : root.getComponents()) if (child instanceof Container nested) layout(nested);
+    for (var child : root.getComponents()) if (child instanceof Container nested) place(nested);
   }
 
   private WorkspaceView open(DemoSite site, Theme theme, String allowed, Path engine)
