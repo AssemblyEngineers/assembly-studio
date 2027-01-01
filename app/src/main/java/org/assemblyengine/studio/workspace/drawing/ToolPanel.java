@@ -43,6 +43,7 @@ import org.assemblyengine.studio.ui.DialogScaffold;
 import org.assemblyengine.studio.view3d.ToolLayer;
 import org.assemblyengine.studio.view3d.View3dPane;
 import org.assemblyengine.studio.view3d.ViewMode;
+import org.assemblyengine.studio.workspace.editor.EditorReading;
 import org.assemblyengine.studio.workspace.inspector.ElementInspector;
 import org.assemblyengine.studio.workspace.site.ElementSelection;
 import org.jspecify.annotations.Nullable;
@@ -100,6 +101,7 @@ public final class ToolPanel {
   private @Nullable ScratchDrawingForm scratchForm;
   private long drawingRequest;
   private @Nullable KeptStart keptStart;
+  private Supplier<@Nullable EditorReading> waitingForRead = () -> null;
   private final Runnable unfollow;
   private Runnable unfollowPicks = () -> {};
   private DrawingToolCatalog.@Nullable Choice unboundChoice;
@@ -122,9 +124,10 @@ public final class ToolPanel {
       String scratchFile,
       Map<String, List<String>> picks) {}
 
-  /// A chosen start that waits for the catalog, or for the Inspector to read its element again, and
-  /// how to go on once it has both.
-  private record KeptStart(ToolStart start, BooleanSupplier elementRead, Runnable resume) {}
+  /// A chosen start that waits for the catalog, or for something `ready` answers for: a file being
+  /// read, or the Inspector reading its element again. `waiting` is what the status bar says of it.
+  private record KeptStart(
+      ToolStart start, BooleanSupplier ready, Runnable resume, String waiting) {}
 
   public ToolPanel(
       LanguageServer lsp,
@@ -210,7 +213,7 @@ public final class ToolPanel {
 
               @Override
               public void dropKeptStart() {
-                keptStart = null;
+                ToolPanel.this.dropKeptStart();
               }
             });
     catalog.refresh();
@@ -529,7 +532,22 @@ public final class ToolPanel {
       activateOrToggle(Collections.unmodifiableMap(snapshot));
     }
 
+    private boolean keptWhileReading(@Nullable Map<String, List<String>> picks) {
+      var read = waitingForRead.get();
+      if (read == null || removed || closed) return false;
+      // Pressing the tool that is drawing ends it, which needs no file.
+      if (picks == null && moduleToolOwner == this && session.tool() != null) return false;
+      if (declaration.unavailableReason().get().isPresent()) return false;
+      var result = catalog.current();
+      var choice = result == null ? null : workerChoice(result);
+      if (choice == null) return false;
+      var chosen = requestTool(choice, this, "", picks == null ? Map.of() : picks);
+      keepWhileReading(chosen, read, () -> activateOrToggle(picks));
+      return true;
+    }
+
     private void activateOrToggle(@Nullable Map<String, List<String>> picks) {
+      if (keptWhileReading(picks)) return;
       var refusal = picks == null ? unavailableReason() : startRefusal();
       if (removed || closed) throw new IllegalStateException("This tool is no longer available.");
       if (refusal.isPresent()) {
@@ -884,9 +902,17 @@ public final class ToolPanel {
   }
 
   private void startDiscovered(ToolClient.ToolInfo tool) {
-    if (startReason(tool) != null) return;
     var result = catalog.current();
-    if (result != null && result.tools().contains(tool))
+    var read = waitingForRead.get();
+    if (read != null && result != null && result.tools().contains(tool)) {
+      var chosen = requestTool(result.choose(tool), null, "", Map.of());
+      keepWhileReading(chosen, read, () -> startDiscovered(tool));
+      return;
+    }
+    var reason = startReason(tool);
+    // A start kept for a file reaches here without the action having been asked again.
+    if (reason != null) context.status(reason);
+    else if (result != null && result.tools().contains(tool))
       start(requestTool(result.choose(tool), null));
   }
 
@@ -947,13 +973,13 @@ public final class ToolPanel {
   private void dropKeptStartUnlessFor(String element) {
     if (keptStart == null) return;
     var chosenFor = keptStart.start().before().elements();
-    if (chosenFor.isEmpty() || !chosenFor.getFirst().id().equals(element)) keptStart = null;
+    if (chosenFor.isEmpty() || !chosenFor.getFirst().id().equals(element)) dropKeptStart();
   }
 
   /// Another drawing choice gives up the kept one, whether or not it could run.
   private void choiceRefused(String id) {
     if (keptStart == null || !choosesDrawing(id) || id.equals(actionId(keptStart.start()))) return;
-    keptStart = null;
+    dropKeptStart();
   }
 
   private boolean choosesDrawing(String id) {
@@ -1012,7 +1038,7 @@ public final class ToolPanel {
   }
 
   private long nextDrawingRequest() {
-    keptStart = null;
+    dropKeptStart();
     long request = ++drawingRequest;
     var form = scratchForm;
     scratchForm = null;
@@ -1117,24 +1143,72 @@ public final class ToolPanel {
       session.drawingError(unreadable(file));
       return;
     }
+    // Kept from before the read, so that whatever drops a kept start drops this one meanwhile.
+    var opening = new KeptStart(requested, () -> false, () -> {}, "");
+    keptStart = opening;
+    Runnable draw = () -> startOpenedDrawing(requested, draft);
     // Opening a tab can complete before the check that registers its editor buffer.
     openDesignFileForDrawing.accept(
         path,
         () -> {
-          if (ownsRequest(requested))
-            keepUntilAnswered(requested, () -> true, () -> startOpenedDrawing(requested, draft));
+          if (keptStart == opening) keepUntilAnswered(requested, () -> true, draw);
         });
+    // The open answers only when it succeeds, so a read still under way is followed.
+    var read = waitingForRead.get();
+    if (keptStart == opening && read != null) keepWhileReading(requested, read, draw);
+  }
+
+  /// The editor gives no text while it reads a file, so the choice waits with the builder. It is
+  /// dropped if they leave for another file, or the file cannot be read.
+  private void keepWhileReading(ToolStart requested, EditorReading read, Runnable resume) {
+    var loading = read.loading();
+    String waiting = loading == null ? "" : "Loading " + engineName(loading) + "…";
+    if (loading != null) context.status(waiting);
+    keepUntilAnswered(
+        requested,
+        () -> read.arrival() != EditorReading.Arrival.READING,
+        () -> {
+          var arrival = read.arrival();
+          if (arrival == EditorReading.Arrival.ARRIVED) resume.run();
+          else if (arrival == EditorReading.Arrival.FAILED)
+            context.status(unreadable(engineName(Objects.requireNonNull(read.file()))));
+        },
+        waiting);
+  }
+
+  private static String engineName(Path path) {
+    return path.toString().replace(path.getFileSystem().getSeparator(), "/");
+  }
+
+  public void waitingForRead(Supplier<@Nullable EditorReading> reading) {
+    waitingForRead = reading;
+  }
+
+  public void editorChanged() {
+    // Queued, since the editor reports from inside its own update.
+    if (keptStart != null) SwingUtilities.invokeLater(this::resumeKeptStart);
   }
 
   /// Keeps the chosen tool and what it was chosen for until discovery can verify that exact choice.
   /// Another choice, a pick of another element and Escape drop it.
   private void keepUntilAnswered(
       ToolStart requested, BooleanSupplier elementRead, Runnable resume) {
+    keepUntilAnswered(requested, elementRead, resume, "");
+  }
+
+  private void keepUntilAnswered(
+      ToolStart requested, BooleanSupplier ready, Runnable resume, String waiting) {
     if (catalog.waitingFor(requested.choice())) {
       context.status(Objects.requireNonNullElse(catalog.refusal(requested.choice()), ""));
     }
-    keptStart = new KeptStart(requested, elementRead, resume);
+    keptStart = new KeptStart(requested, ready, resume, waiting);
     resumeKeptStart();
+  }
+
+  private void dropKeptStart() {
+    var dropped = keptStart;
+    keptStart = null;
+    if (dropped != null && !dropped.waiting().isEmpty()) context.clearStatus(dropped.waiting());
   }
 
   private void resumeKeptStart() {
@@ -1142,9 +1216,8 @@ public final class ToolPanel {
     if (pending == null) return;
     var requested = pending.start();
     if (ownsRequest(requested)
-        && (catalog.waitingFor(requested.choice()) || !pending.elementRead().getAsBoolean()))
-      return;
-    keptStart = null;
+        && (catalog.waitingFor(requested.choice()) || !pending.ready().getAsBoolean())) return;
+    dropKeptStart();
     if (ownsRequest(requested)) pending.resume().run();
   }
 

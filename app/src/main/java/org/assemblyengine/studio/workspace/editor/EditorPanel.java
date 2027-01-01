@@ -149,6 +149,10 @@ public final class EditorPanel extends ToolWindow
   private final EditorGate gate;
   private Runnable placeChanged = () -> {};
   private @Nullable Restoration tabRestoration;
+
+  /// The latest read for a tab that takes the builder to its file.
+  private EditorNavigation.@Nullable PendingOpen arriving;
+
   private @Nullable ActionContext actionContext;
   private final SourceMenu.MenuSource menuSource = new SourceMenu.MenuSource();
   private @Nullable Tab selectedTab;
@@ -670,6 +674,20 @@ public final class EditorPanel extends ToolWindow
   /// Whether a file is being read for a tab that is not open yet.
   public boolean opening() {
     return navigation.opening();
+  }
+
+  /// Null unless the builder has to wait for a file to be read. Saved tabs are read behind them.
+  public @Nullable EditorReading waitingForRead() {
+    if (!navigation.opening() || restoring()) return null;
+    return new EditorReading(navigation, this::arrivingFile, this::currentFile);
+  }
+
+  /// The file that will come to the front when its read lands, while that is still so.
+  private @Nullable Path arrivingFile() {
+    var pending = arriving;
+    return pending != null && navigation.loading(pending) && navigation.current(pending.intent())
+        ? pending.file()
+        : null;
   }
 
   /// Until the restore succeeds or the builder navigates, a partial tab list cannot replace the
@@ -2012,7 +2030,9 @@ public final class EditorPanel extends ToolWindow
   }
 
   public void openForDrawing(Path file, Runnable completed) {
-    openDocument(new EditorOpen.Document(new Location(file, 1, 1), completed));
+    // A blocked open is answered too, so that the caller can say why nothing happened.
+    if (fileOperationBlocked()) completed.run();
+    else openDocument(new EditorOpen.Document(new Location(file, 1, 1), completed));
   }
 
   public void open(Path file, int line, int column) {
@@ -2196,6 +2216,7 @@ public final class EditorPanel extends ToolWindow
       return;
     }
     if (request instanceof Restore restore) restore.sequence().reading(pending);
+    else if (!(request instanceof EditorOpen.Behind)) arriving = pending;
     gate.changed();
     startLocationRead(attempt, pending);
   }

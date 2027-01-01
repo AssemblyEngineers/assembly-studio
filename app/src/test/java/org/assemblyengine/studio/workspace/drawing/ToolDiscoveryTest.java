@@ -12,6 +12,7 @@ import java.awt.Container;
 import java.awt.Dimension;
 import java.awt.event.KeyEvent;
 import java.lang.reflect.Proxy;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -23,9 +24,11 @@ import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
+import java.util.function.Function;
 import javax.swing.JPanel;
 import javax.swing.JTextField;
 import javax.swing.SwingUtilities;
@@ -34,14 +37,17 @@ import org.assemblyengine.studio.actions.ActionContext;
 import org.assemblyengine.studio.actions.MenuBars;
 import org.assemblyengine.studio.actions.SiteActions;
 import org.assemblyengine.studio.api.Viewport;
+import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.demo.RecordedServe;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.ServeRefusal;
+import org.assemblyengine.studio.lsp.UnavailableLanguageServer;
 import org.assemblyengine.studio.serve.Retained;
 import org.assemblyengine.studio.serve.ServeChannel;
 import org.assemblyengine.studio.serve.ToolClient;
 import org.assemblyengine.studio.serve.WorkspaceClient;
 import org.assemblyengine.studio.serve.WorkspaceEdit;
+import org.assemblyengine.studio.settings.SiteState;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.tools.ToolSession;
@@ -51,9 +57,12 @@ import org.assemblyengine.studio.ui.DialogScaffold;
 import org.assemblyengine.studio.view3d.SwitchingScene;
 import org.assemblyengine.studio.view3d.View3dPane;
 import org.assemblyengine.studio.workspace.ReviewScreenshotTest;
+import org.assemblyengine.studio.workspace.editor.EditorPanel;
+import org.assemblyengine.studio.workspace.editor.SessionOperations;
 import org.assemblyengine.studio.workspace.inspector.InspectorTestHooks;
 import org.assemblyengine.studio.workspace.site.ElementSelection;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 class ToolDiscoveryTest {
   @Test
@@ -1233,6 +1242,343 @@ class ToolDiscoveryTest {
     }
   }
 
+  @Test
+  void aToolChosenWhileTheSelectedFileIsReadOpensInIt(
+      @TempDir Path none, @TempDir Path another, @TempDir Path two) throws Exception {
+    var roots = List.of(none, another, two);
+    var tabs = List.of(List.<String>of(), List.of("b.ae"), List.of("a.ae", "b.ae"));
+    for (int at = 0; at < tabs.size(); at++) {
+      amongDesignFiles(
+          roots.get(at),
+          tabs.get(at),
+          designs -> {
+            designs.selectElementIn("c.ae");
+            designs.choose("original");
+            assertTrue(designs.fixture().channel.starts.isEmpty());
+            assertEquals("Loading c.ae…", designs.fixture().status);
+          },
+          designs -> {
+            assertEquals(List.of("original in c.ae"), designs.started(), designs.fixture().status);
+            assertEquals("c.ae", designs.front());
+          });
+    }
+  }
+
+  @Test
+  void aToolChosenFromTheCommandsDuringAReadStartsWhenTheReadArrives(@TempDir Path root)
+      throws Exception {
+    // The menu offers a tool only with a fitting selection, here an element of piece.ae.
+    Files.writeString(root.resolve("piece.ae"), "original");
+    amongDesignFiles(
+        root,
+        List.of("b.ae"),
+        designs -> {
+          designs.fixture().bindSelection();
+          designs.editor().open(Path.of("piece.ae"));
+          MenuBars.dispatch(designs.fixture().context, discoveredId("replacement"));
+          assertTrue(designs.fixture().channel.starts.isEmpty());
+          assertEquals("Loading piece.ae…", designs.fixture().status);
+        },
+        designs ->
+            assertEquals(
+                List.of("replacement"),
+                designs.fixture().channel.starts.stream().map(start -> start.get("tool")).toList(),
+                designs.fixture().status));
+  }
+
+  @Test
+  void theSameToolChosenTwiceWhileItsDesignFileIsReadOpensOnce(@TempDir Path root)
+      throws Exception {
+    amongDesignFiles(
+        root,
+        List.of("b.ae"),
+        designs -> {
+          designs.selectElementIn("c.ae");
+          var tool = designs.choose("original");
+          tool.requestActivation();
+        },
+        designs -> assertEquals(List.of("original in c.ae"), designs.started()));
+  }
+
+  @Test
+  void onlyTheLastToolChosenWhileTheDesignFileIsReadOpens(@TempDir Path root) throws Exception {
+    amongDesignFiles(
+        root,
+        List.of("b.ae"),
+        designs -> {
+          designs.selectElementIn("c.ae");
+          designs.choose("original");
+          designs.choose("replacement");
+        },
+        designs -> assertEquals(List.of("replacement in c.ae"), designs.started()));
+  }
+
+  @Test
+  void aPickOfAnotherElementDropsAToolThatWaitsForARead(@TempDir Path pressed, @TempDir Path own)
+      throws Exception {
+    Consumer<Designs> pick =
+        designs -> designs.fixture().workspace.select("shed", null, ElementSelection.Origin.PICKED);
+    droppedWhileReading(pressed, pick, "a.ae");
+    droppedWhileTheToolOpensItsFile(own, pick, "a.ae");
+  }
+
+  @Test
+  void escapeDropsAToolThatWaitsForARead(@TempDir Path pressed, @TempDir Path own)
+      throws Exception {
+    Consumer<Designs> escape =
+        designs -> {
+          var window = new JPanel();
+          window.add(designs.fixture().view);
+          try (var focus = new WorkspaceDrawingKeysTest.Focus()) {
+            designs.fixture().panel.watchDrawingEscape(window);
+            assertFalse(focus.press(designs.fixture().view, KeyEvent.VK_ESCAPE));
+          }
+        };
+    droppedWhileReading(pressed, escape, "a.ae");
+    droppedWhileTheToolOpensItsFile(own, escape, "a.ae");
+  }
+
+  @Test
+  void movingToAnotherFileDropsAToolThatWaitsForARead(
+      @TempDir Path tab, @TempDir Path open, @TempDir Path own) throws Exception {
+    droppedWhileReading(tab, designs -> designs.editor().selectPath(Path.of("c.ae")), "c.ae");
+    droppedWhileReading(open, designs -> designs.editor().open(Path.of("site.ae")), "site.ae");
+    droppedWhileTheToolOpensItsFile(
+        own, designs -> designs.editor().selectPath(Path.of("b.ae")), "b.ae");
+  }
+
+  @Test
+  void aDesignFileThatCannotBeReadFailsOnceAndTheToolSaysWhy(
+      @TempDir Path pressed, @TempDir Path own) throws Exception {
+    Files.createDirectory(pressed.resolve("c.ae"));
+    amongDesignFiles(
+        pressed,
+        List.of("b.ae"),
+        designs -> {
+          designs.selectElementIn("c.ae");
+          designs.choose("original");
+        },
+        designs -> assertFailedOnce(designs, "c.ae"));
+    Files.createDirectory(own.resolve("a.ae"));
+    amongDesignFiles(
+        own,
+        List.of("site.ae"),
+        designs -> designs.choose("original"),
+        designs -> assertFailedOnce(designs, "a.ae"));
+  }
+
+  @Test
+  void aToolDoesNotWaitForTheTabsBeingRestored(@TempDir Path root) throws Exception {
+    var saved = new ArrayList<SiteState.OpenTab>();
+    for (int at = 0; at < 12; at++) {
+      Files.writeString(root.resolve("t" + at + ".ae"), "original");
+      saved.add(new SiteState.OpenTab("t" + at + ".ae", 1, 1));
+    }
+    amongDesignFiles(
+        root,
+        List.of(),
+        designs -> {
+          designs.editor().restore(new SiteState.Tabs(saved, "t0.ae"), () -> {});
+          designs.choose("original");
+        },
+        designs -> {
+          assertEquals(List.of("original in a.ae"), designs.started(), designs.fixture().status);
+          // The open of the tool's file ends the restoration, so no saved tab was read first.
+          assertTrue(
+              saved.stream()
+                  .allMatch(tab -> designs.editor().tabOfFile(Path.of(tab.file())) == null));
+        });
+  }
+
+  @Test
+  void aToolWaitsOutAReadThatBringsNothingToTheFront(@TempDir Path root) throws Exception {
+    amongDesignFiles(
+        root,
+        List.of(),
+        designs -> {
+          designs.editor().open(Path.of("c.ae"));
+          designs.choose("original");
+          // Still being read when c.ae arrives, and the editor gives no text until it has landed.
+          designs.editor().openBehind(Path.of("b.ae"), Path.of("b.ae"), tab -> {}, () -> {});
+        },
+        designs ->
+            assertEquals(List.of("original in c.ae"), designs.started(), designs.fixture().status));
+  }
+
+  @Test
+  void aToolChosenWhileTheEditorTakesNoFileSaysWhatToDo(@TempDir Path root) throws Exception {
+    var file = Path.of("other.ae");
+    var directory = root.toRealPath();
+    Files.writeString(directory.resolve("site.ae"), "site sample {}\n");
+    Files.writeString(directory.resolve(file), "original");
+    try (var fixture = new Fixture()) {
+      fixture.channel.nextCatalog().succeed("original");
+      edt(() -> {});
+      edt(() -> {
+        var operations = new SessionOperations();
+        var editor = editorOf(directory, operations);
+        try {
+          fixture.readFrom(editor);
+          fixture.panel.select(null);
+          fixture.panel.designFiles(() -> List.of(file));
+          operations.setFormatLocked(true);
+          fixture.register("original").requestActivation();
+          assertTrue(fixture.channel.starts.isEmpty());
+          assertEquals("Open other.ae before drawing.", fixture.status);
+        } finally {
+          operations.setFormatLocked(false);
+          editor.dispose();
+        }
+      });
+    }
+  }
+
+  /// Chooses a tool while the person's own read of a.ae is under way, then does what should drop
+  /// it.
+  private static void droppedWhileReading(Path root, Consumer<Designs> drop, String front)
+      throws Exception {
+    amongDesignFiles(
+        root,
+        List.of("c.ae", "b.ae"),
+        designs -> {
+          designs.fixture().panel.workspaceSelection(designs.fixture().workspace);
+          designs.editor().open(Path.of("a.ae"));
+          designs.choose("original");
+          drop.accept(designs);
+        },
+        designs -> assertDropped(designs, front));
+  }
+
+  /// Chooses a tool with nothing being read, so that the tool opens its file itself.
+  private static void droppedWhileTheToolOpensItsFile(
+      Path root, Consumer<Designs> drop, String front) throws Exception {
+    amongDesignFiles(
+        root,
+        List.of("b.ae", "site.ae"),
+        designs -> {
+          designs.fixture().panel.workspaceSelection(designs.fixture().workspace);
+          designs.choose("original");
+          assertEquals("Loading a.ae…", designs.fixture().status);
+          drop.accept(designs);
+        },
+        designs -> assertDropped(designs, front));
+  }
+
+  private static void assertDropped(Designs designs, String front) {
+    assertEquals(List.of(), designs.started());
+    assertEquals(front, designs.front());
+    // Neither the wait nor a complaint about the file stays behind.
+    assertNull(designs.fixture().status);
+  }
+
+  private static void assertFailedOnce(Designs designs, String file) {
+    assertEquals(List.of(), designs.started());
+    assertEquals(
+        List.of("Studio couldn’t open " + file + "."),
+        designs.editorStatus().stream()
+            .filter(line -> line.startsWith("Studio couldn’t"))
+            .toList());
+    // The message for a design file that gave no text and that the check does not hold.
+    assertEquals("Open " + file + " before drawing.", designs.fixture().status);
+  }
+
+  private record Designs(Fixture fixture, EditorPanel editor, List<String> editorStatus) {
+    /// Selects an element as its Site row does, which also opens its file.
+    void selectElementIn(String file) {
+      fixture.language.elements =
+          List.of(new LanguageServer.Element("pad", "earthwork", "earthworks", file, 0, 1, null));
+      fixture.panel.workspaceSelection(fixture.workspace);
+      fixture.workspace.select("pad", null, ElementSelection.Origin.PICKED);
+      editor.open(Path.of(file));
+    }
+
+    Viewport.ToolRegistration choose(String tool) {
+      var registration = fixture.register(tool);
+      registration.requestActivation();
+      return registration;
+    }
+
+    List<String> started() {
+      return fixture.channel.starts.stream()
+          .map(start -> start.get("tool") + " in " + start.get("path"))
+          .toList();
+    }
+
+    String front() {
+      return String.valueOf(editor.currentFile());
+    }
+  }
+
+  /// Opens some tabs of a site with three design files, makes the choice as one event so that no
+  /// read lands inside it, lets the reads land and looks at what came of the choice.
+  private static void amongDesignFiles(
+      Path root, List<String> tabs, Consumer<Designs> choose, Consumer<Designs> outcome)
+      throws Exception {
+    var directory = root.toRealPath();
+    var files = List.of(Path.of("a.ae"), Path.of("b.ae"), Path.of("c.ae"));
+    Files.writeString(directory.resolve("site.ae"), "site sample {}\n");
+    for (var file : files) {
+      if (!Files.exists(directory.resolve(file)))
+        Files.writeString(directory.resolve(file), "original");
+    }
+    try (var fixture = new Fixture()) {
+      fixture.channel.nextCatalog().succeed("original", "replacement");
+      edt(() -> {});
+      var editorStatus = new ArrayList<String>();
+      var made = new AtomicReference<Designs>();
+      edt(() -> {
+        var editor = editorOf(directory, new SessionOperations(), editorStatus::add);
+        made.set(new Designs(fixture, editor, editorStatus));
+        fixture.readFrom(editor);
+        fixture.panel.select(null);
+        fixture.panel.designFiles(() -> files);
+        fixture.panel.activeFile(() -> {
+          var file = editor.currentFile();
+          return file == null ? null : file.toString();
+        });
+      });
+      var editor = made.get().editor();
+      try {
+        for (var tab : tabs) {
+          edt(() -> editor.open(Path.of(tab)));
+          settle(editor);
+        }
+        edt(() -> choose.accept(made.get()));
+        settle(editor);
+        edt(() -> outcome.accept(made.get()));
+      } finally {
+        edt(editor::dispose);
+      }
+    }
+  }
+
+  private static void settle(EditorPanel editor) throws Exception {
+    long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+    var reading = new AtomicBoolean(true);
+    while (reading.get()) {
+      assertTrue(System.nanoTime() < deadline, "The editor is still reading");
+      Thread.sleep(5);
+      edt(() -> reading.set(editor.isBusy()));
+    }
+    // What the last read set off is queued behind it.
+    edt(() -> {});
+    edt(() -> {});
+  }
+
+  private static EditorPanel editorOf(Path root, SessionOperations operations) {
+    return editorOf(root, operations, ignored -> {});
+  }
+
+  private static EditorPanel editorOf(
+      Path root, SessionOperations operations, Consumer<String> status) {
+    return new EditorPanel(
+        DemoSite.openLocal(root),
+        status,
+        ignored -> null,
+        operations,
+        new UnavailableLanguageServer());
+  }
+
   private static AtomicReference<Runnable> chooseADrawingInAClosedFile(Fixture fixture)
       throws Exception {
     return chooseADrawingInAClosedFile(fixture, () -> {});
@@ -1300,6 +1646,8 @@ class ToolDiscoveryTest {
     String closedFile;
     final Map<String, String> buffers = new HashMap<>();
     Runnable readBuffer = () -> {};
+    Function<String, String> source =
+        path -> path.equals(closedFile) ? null : buffers.getOrDefault(path, "original");
     final ElementSelection workspace = new ElementSelection();
     Viewport.ToolRegistration chosen;
     final WorkspaceClient.Members recordedMembers;
@@ -1369,7 +1717,22 @@ class ToolDiscoveryTest {
 
     private String text(String path) {
       readBuffer.run();
-      return path.equals(closedFile) ? null : buffers.getOrDefault(path, "original");
+      return source.apply(path);
+    }
+
+    /// Takes text and opens design files as the window does, from a real editor.
+    void readFrom(EditorPanel editor) {
+      source =
+          path -> {
+            if (editor.isBusy()) return null;
+            var file = Path.of(path);
+            if (file.equals(editor.currentFile())) return editor.currentText();
+            if (!language.files.containsKey(path)) return null;
+            return editor.editBuffer(file).map(EditorPanel.EditBuffer::text).orElse(null);
+          };
+      panel.openDesignFileForDrawing(editor::openForDrawing);
+      panel.waitingForRead(editor::waitingForRead);
+      editor.onStateChanged(panel::editorChanged);
     }
 
     String startAction() {

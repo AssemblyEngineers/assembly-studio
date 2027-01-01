@@ -20,6 +20,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
 import javax.swing.JPanel;
@@ -428,6 +429,17 @@ class EditorNavigationProtocolTest {
         KeyboardFocusManager.setCurrentKeyboardFocusManager(previous);
       }
     });
+  }
+
+  @Test
+  void aDrawingOpenTheEditorCannotTakeStillTellsItsCaller() throws Exception {
+    var completed = new AtomicInteger();
+    SwingUtilities.invokeAndWait(() -> {
+      operations.setFormatLocked(true);
+      editor.openForDrawing(TARGET, completed::incrementAndGet);
+      operations.setFormatLocked(false);
+    });
+    assertEquals(1, completed.get());
   }
 
   @Test

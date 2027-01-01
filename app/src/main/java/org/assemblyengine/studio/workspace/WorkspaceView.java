@@ -1898,6 +1898,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     tools.watchDrawingEscape(this);
     tools.openDesignFile(editor::open);
     tools.openDesignFileForDrawing(editor::openForDrawing);
+    tools.waitingForRead(editor::waitingForRead);
     tools.designFiles(site::designFiles);
     site.world()
         .ifPresent(w -> {
@@ -2198,6 +2199,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         inspector.refreshFromLanguage();
       }
       proposals.fileOperationsChanged();
+      tools.editorChanged();
       stateChanged.run();
       refreshCommandAvailability();
     });
