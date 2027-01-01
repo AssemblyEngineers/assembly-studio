@@ -5,7 +5,7 @@
 
 The Mac is a new virtual machine with no Java, which is deleted afterwards. The image gets the mark
 a browser leaves on a download, so macOS checks it for Apple's notarization. Then the app is
-installed and opens a small site with the engine it comes with. This needs Tart, and downloads the
+installed and opens a small world with the engine it comes with. This needs Tart, and downloads the
 macOS image of tools/window-tests, about 34 GB, if this Mac does not have it.
 """
 
@@ -57,20 +57,17 @@ notarized --type execute "$app"
 "$app/Contents/app/engine/ae" --version
 """
 
-SITE = """
-mkdir -p ~/site ~/.config/assembly-studio
-cat > ~/site/site.ae <<'END'
-site download_test {
-  language = 1
-  dimension = "minecraft:overworld"
-  bounds = { min = [0, 0, 0] max = [15, 15, 15] }
-}
-END
+WORLD = """
+set -e
+mkdir -p ~/world ~/.config/assembly-studio
+cd ~/world
+"/Applications/Assembly Studio.app/Contents/app/engine/ae" world create download_test \\
+  --assembly room --dimension minecraft:overworld --min 0,0,0 --max 15,15,15
 cat > ~/.config/assembly-studio/preferences.properties <<END
 version=1
 recent.count=0
 site.count=1
-site.0.path=$HOME/site
+site.0.path=$HOME/world
 site.0.trust=trusted
 END
 """
@@ -82,14 +79,14 @@ app="/Applications/Assembly Studio.app"
 log="$HOME/Library/Logs/Assembly Studio/runtime.log"
 mark=$(xattr -p com.apple.quarantine "$app")
 xattr -w com.apple.quarantine "01c1;${mark#*;}" "$app"
-open "$app" --args --site ~/site > /tmp/open.log 2>&1 &
+open "$app" --args --site ~/world > /tmp/open.log 2>&1 &
 for i in {1..60}; do
   grep -qs 'stage=first-window-shown' "$log" && grep -q 'engine ready' "$log" && break
   sleep 1
 done
 grep -E 'first-window-shown|engine ready' "$log" 2>/dev/null
 grep -q 'stage=first-window-shown' "$log" && grep -q 'engine ready' "$log" || {
-  echo "Studio did not open the site."; cat /tmp/open.log "$log"; exit 1
+  echo "Studio did not open the world."; cat /tmp/open.log "$log"; exit 1
 }
 ps -axo command | grep -q "^$app/Contents/app/engine/jdk/bin/java .*Main serve" || {
   echo "Studio is not using the engine it comes with."; exit 1
@@ -120,13 +117,13 @@ def try_download(image):
         with image.open("rb") as file:
             guest(DOWNLOAD, "The clean Mac is not ready.", stdin=file)
         guest(INSTALL, "A Mac refuses this download.")
-        guest(SITE, "The clean Mac did not take the test site.")
+        guest(WORLD, "The app's ae did not create a world on the clean Mac.")
         guest(OPEN, "The installed app does not work.")
     finally:
         if process:
             machine.stop(process)
         machine.tart("delete", NAME)
-    print(f"{image.name} installs and opens a site on a clean Mac.")
+    print(f"{image.name} installs and opens a world on a clean Mac.")
 
 
 def main():
