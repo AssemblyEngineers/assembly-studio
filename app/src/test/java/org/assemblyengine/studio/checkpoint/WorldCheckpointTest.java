@@ -11,11 +11,14 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.assemblyengine.studio.artifacts.WorldFormat;
 import org.assemblyengine.studio.contracts.SitePath;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class WorldCheckpointTest {
   private static final String STORE = ".ae-world/studio/bay/test.module/private";
@@ -43,6 +46,50 @@ class WorldCheckpointTest {
 
   private CheckpointStore open() throws IOException {
     return CheckpointStore.open(temp.resolve("cache"), world, FileWrites.ATOMIC);
+  }
+
+  /// A second undo stopped after any of its changes is finished by the next start.
+  @ParameterizedTest
+  @ValueSource(ints = {1, 2})
+  void anInterruptedSecondUndoIsFinishedOnTheNextStart(int changes) throws IOException {
+    var left = new AtomicInteger();
+    var store =
+        CheckpointStore.open(
+            temp.resolve("cache"),
+            world,
+            new FileWrites() {
+              @Override
+              public void put(SitePath.Observation source, Path target) throws IOException {
+                FileWrites.ATOMIC.put(source, target);
+                if (left.decrementAndGet() == 0) throw new AssertionError("stopped");
+              }
+
+              @Override
+              public void delete(Path target) throws IOException {
+                FileWrites.ATOMIC.delete(target);
+                if (left.decrementAndGet() == 0) throw new AssertionError("stopped");
+              }
+            });
+    store.create(Optional.empty());
+    var design = write("bay/extra.ae", "offered");
+    var kit = write("bay/data/kits/sample.aekit", "offered");
+    store.accept(Optional.empty());
+    var first = store.retainAcceptance(List.of());
+    store.create(Optional.empty());
+    var solved = write("bay/data/solved/front.shape", "solved");
+    var table = write(".ae-world/bindings/bay.json", "{}");
+    var paths = List.of(".ae-world/bindings/bay.json", "bay/data/solved/front.shape");
+    store.accept(Optional.empty(), paths);
+    store.replayDecision(store.retainAcceptance(paths), false);
+    assertFalse(Files.exists(solved));
+    assertFalse(Files.exists(table));
+    left.set(changes);
+    assertThrows(AssertionError.class, () -> store.replayDecision(first, false));
+
+    assertTrue(open().recovered().isPresent());
+    assertFalse(Files.exists(design));
+    assertFalse(Files.exists(kit));
+    assertEquals("{}", Files.readString(site.resolve("bay/front.ae")));
   }
 
   @Test

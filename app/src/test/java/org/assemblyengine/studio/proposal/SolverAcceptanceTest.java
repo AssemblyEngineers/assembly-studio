@@ -27,10 +27,12 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Stream;
 import org.assemblyengine.studio.ConvertedWorld;
 import org.assemblyengine.studio.StaleSetSite;
@@ -889,6 +891,163 @@ class SolverAcceptanceTest {
         reopened.lastAcceptedSolve().stream().map(Proposal.AcceptedSolve::file).toList());
     assertEquals(redo ? "new store" : "old store", Files.readString(site.resolve(GROUND)));
     assertEquals("builder edit", Files.readString(site.resolve("design.ae")));
+  }
+
+  private Proposal.Acceptance acceptToolOffer() throws IOException {
+    var draft = proposal.startNamed(Optional.empty(), new Proposal.NamedSource("Tool", "Example"));
+    put("extra.ae", "offered");
+    put("data/kits/sample.aekit", "offered");
+    proposal.publishDraft(draft.id());
+    return proposal.acceptForHistory(proposal.review(Optional.empty(), ""), Optional.empty());
+  }
+
+  private Proposal.Acceptance acceptSolve() throws Exception {
+    accept.accept(offer(Map.of()), host);
+    return proposal.keepAcceptedSolve();
+  }
+
+  /// Undoes every decision from the last one and redoes them from the first. `states` holds the
+  /// site before the first accept and after each one.
+  private void undoAllAndRedo(List<Map<String, String>> states, Proposal.Acceptance... decisions)
+      throws IOException {
+    for (int i = decisions.length - 1; i >= 0; i--) {
+      proposal.replayAcceptance(decisions[i], false);
+      assertEquals(states.get(i), snapshot(), "undo " + i);
+    }
+    for (int i = 0; i < decisions.length; i++) {
+      proposal.replayAcceptance(decisions[i], true);
+      assertEquals(states.get(i + 1), snapshot(), "redo " + i);
+    }
+  }
+
+  @Test
+  void anOfferAndThenASolveAreUndoneAndRedoneInOrderInAnOldSite() throws Exception {
+    var start = snapshot();
+    var first = acceptToolOffer();
+    var offered = snapshot();
+    var solve = acceptSolve();
+    undoAllAndRedo(List.of(start, offered, snapshot()), first, solve);
+  }
+
+  @Test
+  void threeAcceptsAreAllUndoneAndRedoneInAnOldSite() throws Exception {
+    var start = snapshot();
+    var first = acceptToolOffer();
+    var offered = snapshot();
+    var solve = acceptSolve();
+    var solved = snapshot();
+    put(SOLUTION, "new solved");
+    put(COMPANION, "newer store");
+    var capture = List.of(List.of("ground.bin", hash("new store")));
+    accept.accept(
+        offer(
+            Map.of(
+                "previous",
+                "new solved",
+                "capture",
+                hash(Json.encode(capture)),
+                "companions",
+                List.of(Map.of("path", "ground.bin", "bytes", "newer store")))),
+        host);
+    var next = proposal.keepAcceptedSolve();
+    assertEquals("newer store", Files.readString(site.resolve(GROUND)));
+    // The staged file belongs to the job, so no undo puts it back.
+    put(COMPANION, "new store");
+    undoAllAndRedo(List.of(start, offered, solved, snapshot()), first, solve, next);
+  }
+
+  @Test
+  void aSolveAcceptedAgainAfterItsUndoLeadsBackToTheOfferInAnOldSite() throws Exception {
+    var start = snapshot();
+    var first = acceptToolOffer();
+    var offered = snapshot();
+    var solve = acceptSolve();
+    proposal.replayAcceptance(solve, false);
+    proposal.releaseAcceptance(solve);
+    put(SOLUTION, "new solved");
+    put(COMPANION, "new store");
+    var again = acceptSolve();
+    undoAllAndRedo(List.of(start, offered, snapshot()), first, again);
+  }
+
+  @Test
+  void aChangeSavedBetweenTheAcceptsStillRefusesTheEarlierUndoInAnOldSite() throws Exception {
+    var first = acceptToolOffer();
+    put("extra.ae", "edited by hand");
+    var edited = snapshot();
+    proposal.replayAcceptance(acceptSolve(), false);
+    assertEquals(edited, snapshot());
+    var refused = assertThrows(IOException.class, () -> proposal.replayAcceptance(first, false));
+    assertEquals(
+        "The checkpoint changed. This acceptance cannot be replayed.", refused.getMessage());
+    assertEquals(edited, snapshot());
+  }
+
+  @ParameterizedTest
+  @CsvSource({
+    "extra.ae,changed",
+    "extra.ae,",
+    "data/kits/sample.aekit,changed",
+    "data/kits/sample.aekit,"
+  })
+  void aWrittenFileChangedBetweenTheUndosRefusesByNameInAnOldSite(String path, String text)
+      throws Exception {
+    var first = acceptToolOffer();
+    proposal.replayAcceptance(acceptSolve(), false);
+    put(path, text);
+    var outside = snapshot();
+    var refused = assertThrows(IOException.class, () -> proposal.replayAcceptance(first, false));
+    assertTrue(refused.getMessage().contains(path), refused::getMessage);
+    assertEquals(outside, snapshot());
+  }
+
+  @Test
+  void onlyTheLastAcceptStaysInHistoryAfterClosingInAnOldSite() throws Exception {
+    acceptToolOffer();
+    var offered = snapshot();
+    proposal.replayAcceptance(acceptSolve(), false);
+    var reopened = Proposal.open(temp.resolve("checkpoints"), site);
+    assertTrue(reopened.lastAcceptedSolve().isEmpty());
+    assertTrue(reopened.keepReopenedAcceptance().isEmpty());
+    assertThrows(IllegalStateException.class, reopened::undoAccept);
+    assertEquals(offered, snapshot());
+  }
+
+  /// An old site can't verify an offer's undo that stopped after its first change, and refuses it.
+  /// That holds with no solve after the offer too.
+  @ParameterizedTest
+  @CsvSource({"1,false", "2,true"})
+  void anInterruptedSecondUndoIsFinishedOrRefusedOnTheNextStartInAnOldSite(
+      int changes, boolean finished) throws Exception {
+    var crash = new AtomicReference<FileWrites>(FileWrites.ATOMIC);
+    var cache = temp.resolve("checkpoints");
+    proposal =
+        Proposal.open(
+            cache,
+            site,
+            new FileWrites() {
+              @Override
+              public void put(SitePath.Observation source, Path target) throws IOException {
+                crash.get().put(source, target);
+              }
+
+              @Override
+              public void delete(Path target) throws IOException {
+                crash.get().delete(target);
+              }
+            });
+    var start = snapshot();
+    var first = acceptToolOffer();
+    proposal.replayAcceptance(acceptSolve(), false);
+    crash.set(new Crashing(changes));
+    assertThrows(Crashing.Crash.class, () -> proposal.replayAcceptance(first, false));
+
+    var stopped = snapshot();
+
+    var reopened = Proposal.open(cache, site);
+    assertEquals(finished, reopened.recovered().isPresent());
+    assertEquals(!finished, reopened.interruptedRestore().isPresent());
+    assertEquals(finished ? start : stopped, snapshot());
   }
 
   @Test

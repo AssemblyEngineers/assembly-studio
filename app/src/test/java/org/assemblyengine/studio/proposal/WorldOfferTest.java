@@ -14,6 +14,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
+import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -37,6 +38,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 class WorldOfferTest implements SolverAcceptance.Host {
@@ -1281,6 +1283,205 @@ class WorldOfferTest implements SolverAcceptance.Host {
     assertFalse(Files.exists(data));
     assertFalse(Files.exists(design));
     assertEquals("outside edit", Files.readString(other));
+  }
+
+  /// What the accepts in these tests write, by path, so that each undo and redo can be compared.
+  private Map<String, String> siteBytes() throws IOException {
+    var found = new java.util.TreeMap<String, String>();
+    for (var top : List.of(site.resolve("bay"), site.resolve(".ae-world/bindings"))) {
+      if (!Files.isDirectory(top)) continue;
+      try (var walk = Files.walk(top)) {
+        for (var file : walk.filter(Files::isRegularFile).toList())
+          found.put(
+              site.relativize(file).toString(), HexFormat.of().formatHex(Files.readAllBytes(file)));
+      }
+    }
+    return found;
+  }
+
+  private Proposal.Acceptance acceptOffer(String design, String text, String kit)
+      throws IOException {
+    var draft = proposal.startNamed(Optional.empty(), new Proposal.NamedSource("Tool", "Example"));
+    Files.writeString(site.resolve(design), text);
+    var file = site.resolve("bay/data/kits/" + kit);
+    Files.createDirectories(file.getParent());
+    Files.writeString(file, text);
+    proposal.publishDraft(draft.id());
+    return proposal.acceptForHistory(proposal.review(Optional.empty(), ""), Optional.empty());
+  }
+
+  private Proposal.Acceptance acceptSolve() throws IOException {
+    acceptance.accept(request(), this);
+    return proposal.keepAcceptedSolve();
+  }
+
+  private void replay(Proposal.Acceptance decision, boolean redo) throws IOException {
+    proposal.replayAcceptanceForHistory(decision, redo, null, null);
+  }
+
+  /// Undoes every decision from the last one and redoes them from the first. `states` holds the
+  /// site before the first accept and after each one.
+  private void undoAllAndRedo(List<Map<String, String>> states, Proposal.Acceptance... decisions)
+      throws IOException {
+    for (int i = decisions.length - 1; i >= 0; i--) {
+      replay(decisions[i], false);
+      assertEquals(states.get(i), siteBytes(), "undo " + i);
+    }
+    for (int i = 0; i < decisions.length; i++) {
+      replay(decisions[i], true);
+      assertEquals(states.get(i + 1), siteBytes(), "redo " + i);
+    }
+  }
+
+  @Test
+  void anOfferAndThenASolveAreUndoneAndRedoneInOrder() throws IOException {
+    publisher(false);
+    var start = siteBytes();
+    var offer = acceptOffer("bay/extra.ae", "offered", "sample.aekit");
+    var offered = siteBytes();
+    var solve = acceptSolve();
+    undoAllAndRedo(List.of(start, offered, siteBytes()), offer, solve);
+  }
+
+  @Test
+  void aSurveyAndThenASolveAreUndoneAndRedoneInOrder() throws IOException {
+    var solveFiles = List.copyOf(files);
+    var solveChanges = List.copyOf(changes);
+    survey("bay/new.ae");
+    var change = new LinkedHashMap<>(Json.object(changes.getFirst()));
+    change.put("newUri", uri("bay/data/kits/sample.aekit"));
+    changes.set(0, change);
+    var start = siteBytes();
+    acceptance.accept(surveyRequest(), this);
+    var survey = proposal.keepAcceptedSolve();
+    var surveyed = siteBytes();
+    files.clear();
+    files.addAll(solveFiles);
+    changes.clear();
+    changes.addAll(solveChanges);
+    var solve = acceptSolve();
+    undoAllAndRedo(List.of(start, surveyed, siteBytes()), survey, solve);
+  }
+
+  @Test
+  void threeAcceptsAreAllUndoneAndRedone() throws IOException {
+    publisher(false);
+    Files.writeString(site.resolve("bay/back.ae"), "{}");
+    var start = siteBytes();
+    var offer = acceptOffer("bay/extra.ae", "offered", "sample.aekit");
+    var offered = siteBytes();
+    var front = acceptSolve();
+    var solved = siteBytes();
+    table.put("previousFingerprint", HASH);
+    acceptance.accept(second(), this);
+    var back = proposal.keepAcceptedSolve();
+    undoAllAndRedo(List.of(start, offered, solved, siteBytes()), offer, front, back);
+  }
+
+  @Test
+  void aSolveAcceptedAgainAfterItsUndoLeadsBackToTheOffer() throws IOException {
+    publisher(false);
+    var start = siteBytes();
+    var offer = acceptOffer("bay/extra.ae", "offered", "sample.aekit");
+    var offered = siteBytes();
+    var first = acceptSolve();
+    replay(first, false);
+    proposal.releaseAcceptance(first);
+    var again = acceptSolve();
+    undoAllAndRedo(List.of(start, offered, siteBytes()), offer, again);
+  }
+
+  @Test
+  void aCheckpointSavedWithNothingChangedDoesNotSeparateTwoAccepts() throws IOException {
+    publisher(false);
+    var start = siteBytes();
+    var offer = acceptOffer("bay/extra.ae", "offered", "sample.aekit");
+    var offered = siteBytes();
+    proposal.saveCheckpoint(Optional.empty());
+    var solve = acceptSolve();
+    undoAllAndRedo(List.of(start, offered, siteBytes()), offer, solve);
+  }
+
+  @Test
+  void anOfferAcceptedAfterASolveReturnsToItsOwnCheckpointAndThenTheSolves() throws IOException {
+    publisher(false);
+    var start = siteBytes();
+    var solve = acceptSolve();
+    var solved = siteBytes();
+    var draft = proposal.startNamed(Optional.empty(), new Proposal.NamedSource("Tool", "Example"));
+    var drafted = proposal.checkpoint().orElseThrow().id();
+    Files.writeString(site.resolve("bay/extra.ae"), "offered");
+    proposal.publishDraft(draft.id());
+    var offer = proposal.acceptForHistory(proposal.review(Optional.empty(), ""), Optional.empty());
+    replay(offer, false);
+    // The reopened review shows the preview that was captured for its own checkpoint.
+    assertEquals(drafted, proposal.checkpoint().orElseThrow().id());
+    proposal.reject();
+    proposal.releaseAcceptance(offer);
+    assertEquals(solved, siteBytes());
+    replay(solve, false);
+    assertEquals(start, siteBytes());
+  }
+
+  @Test
+  void aChangeSavedBetweenTheAcceptsStillRefusesTheEarlierUndo() throws IOException {
+    publisher(false);
+    var offer = acceptOffer("bay/extra.ae", "offered", "sample.aekit");
+    Files.writeString(site.resolve("bay/extra.ae"), "edited by hand");
+    var edited = siteBytes();
+    var solve = acceptSolve();
+    replay(solve, false);
+    assertEquals(edited, siteBytes());
+    var refused = assertThrows(IOException.class, () -> replay(offer, false));
+    assertEquals(
+        "The checkpoint changed. This acceptance cannot be replayed.", refused.getMessage());
+    assertEquals(edited, siteBytes());
+  }
+
+  @Test
+  void anUnrelatedChangeBetweenTheUndosStays() throws IOException {
+    publisher(false);
+    var offer = acceptOffer("bay/extra.ae", "offered", "sample.aekit");
+    replay(acceptSolve(), false);
+    var other = Files.writeString(site.resolve("bay/other.ae"), "made by hand");
+    replay(offer, false);
+    assertEquals("made by hand", Files.readString(other));
+    assertFalse(Files.exists(site.resolve("bay/extra.ae")));
+    assertFalse(Files.exists(site.resolve("bay/data/kits/sample.aekit")));
+  }
+
+  @ParameterizedTest
+  @CsvSource({
+    "bay/extra.ae,changed",
+    "bay/extra.ae,",
+    "bay/data/kits/sample.aekit,changed",
+    "bay/data/kits/sample.aekit,"
+  })
+  void aWrittenFileChangedBetweenTheUndosRefusesTheEarlierOneByName(String path, String text)
+      throws IOException {
+    publisher(false);
+    var offer = acceptOffer("bay/extra.ae", "offered", "sample.aekit");
+    replay(acceptSolve(), false);
+    var file = site.resolve(path);
+    if (text == null) Files.delete(file);
+    else Files.writeString(file, text);
+    var outside = siteBytes();
+    var refused = assertThrows(IOException.class, () -> replay(offer, false));
+    assertTrue(refused.getMessage().contains(path), refused::getMessage);
+    assertEquals(outside, siteBytes());
+  }
+
+  @Test
+  void onlyTheLastAcceptStaysInHistoryWhenStudioClosesBetweenTheUndos() throws IOException {
+    publisher(false);
+    acceptOffer("bay/extra.ae", "offered", "sample.aekit");
+    var offered = siteBytes();
+    replay(acceptSolve(), false);
+    var reopened = Proposal.open(root, world);
+    assertTrue(reopened.lastAcceptedSolve().isEmpty());
+    assertTrue(reopened.keepReopenedAcceptance().isEmpty());
+    assertThrows(IllegalStateException.class, reopened::undoAccept);
+    assertEquals(offered, siteBytes());
   }
 
   @Test
