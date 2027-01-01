@@ -28,6 +28,7 @@ public final class OwnershipIndexInspection {
   private static final Pattern CHUNK =
       Pattern.compile(
           "([a-z0-9_.-]+)/([a-z0-9_./-]+)/r\\.(0|-?[1-9][0-9]*)\\.(0|-?[1-9][0-9]*)/c\\.(0|-?[1-9][0-9]*)\\.(0|-?[1-9][0-9]*)\\.own");
+  private static final Pattern WORKING_FILE = Pattern.compile("lock|staged/[0-9a-f]{64}");
 
   public enum Status {
     ABSENT,
@@ -67,20 +68,21 @@ public final class OwnershipIndexInspection {
     Path index = scope.index();
     Path pending = scope.pendingIndex();
     var world = scope.format();
-    var legacy = world == null ? null : world.legacy();
     if (!root.equals(accepted.site()))
       return fail(Status.REFUSED, "Receipt results belong to another site");
     try {
       scope.checkCurrent();
       checkIndexPaths(root, pending);
-      if (!present(index)) {
-        if (legacy != null && (legacy.manifest() != null || legacy.acceptances() > 0)
-            || accepted.receipts().values().stream().anyMatch(r -> r.indexAfter().isPresent()))
-          throw bad("Missing manifest");
+      Map<String, Path> files =
+          present(index) ? indexFiles(index, world != null, limits) : new TreeMap<>();
+      // In a world the folder may hold the engine's lock alone, since planning takes that before
+      // anything was applied.
+      if (files.isEmpty() && (world != null || !present(index))) {
+        checkNothingIndexed(accepted);
         scope.checkCurrent();
         return new Result(Status.ABSENT, "No index", null, 0, 0);
       }
-      var result = readIndex(accepted, limits);
+      var result = readIndex(accepted, files, limits);
       if (present(pending)) throw bad("A pending write exists");
       scope.checkCurrent();
       return result;
@@ -95,14 +97,23 @@ public final class OwnershipIndexInspection {
     }
   }
 
-  private static Result readIndex(
-      ReceiptStoreInspection.AcceptedReceipts accepted, RecordLimits limits)
-      throws IOException, Refusal {
-    var scope = accepted.scope();
-    var world = scope.format();
+  /// A site may be without an index only while nothing says that one was written.
+  private static void checkNothingIndexed(ReceiptStoreInspection.AcceptedReceipts accepted)
+      throws Refusal {
+    var world = accepted.scope().format();
     var legacy = world == null ? null : world.legacy();
-    Path index = scope.index();
-    Map<String, Path> files = indexFiles(index, limits);
+    if (legacy != null && (legacy.manifest() != null || legacy.acceptances() > 0)
+        || accepted.receipts().values().stream().anyMatch(r -> r.indexAfter().isPresent()))
+      throw bad("Missing manifest");
+  }
+
+  private static Result readIndex(
+      ReceiptStoreInspection.AcceptedReceipts accepted,
+      Map<String, Path> files,
+      RecordLimits limits)
+      throws IOException, Refusal {
+    var world = accepted.scope().format();
+    var legacy = world == null ? null : world.legacy();
     Path manifestPath = files.remove("manifest.json");
     if (manifestPath == null) throw bad("Missing manifest");
     ReadBudget budget = new ReadBudget(limits.indexBytes());
@@ -173,7 +184,10 @@ public final class OwnershipIndexInspection {
     if (present(pending)) throw bad("A pending write exists");
   }
 
-  private static Map<String, Path> indexFiles(Path index, RecordLimits limits)
+  /// The files of the index by their path in its folder. A world's folder also holds the engine's
+  /// lock and the chunks it stages before it publishes them. Neither says who owns a cell, so they
+  /// are held to the folder's limits and then left out.
+  private static Map<String, Path> indexFiles(Path index, boolean inWorld, RecordLimits limits)
       throws IOException, Refusal {
     if (Files.isSymbolicLink(index)) throw bad("Linked index directory");
     if (!Files.isDirectory(index, LinkOption.NOFOLLOW_LINKS)) throw bad("Invalid index directory");
@@ -191,7 +205,9 @@ public final class OwnershipIndexInspection {
         if (files.size() >= limits.indexFiles()) throw bad("Studio file limit");
         total += Files.size(p);
         if (total > limits.indexBytes()) throw bad("Studio aggregate byte limit");
-        files.put(index.relativize(p).toString().replace('\\', '/'), p);
+        String name = index.relativize(p).toString().replace('\\', '/');
+        if (inWorld && WORKING_FILE.matcher(name).matches()) continue;
+        files.put(name, p);
       }
     }
     return files;

@@ -292,10 +292,45 @@ class WorldOwnershipTest {
     Files.delete(index.resolve("pending.json"));
     Files.move(index, root.resolve("index"));
     expect(world, OwnershipIndexInspection.Status.REFUSED);
+    Files.createFile(Files.createDirectory(index).resolve("lock"));
+    expect(world, OwnershipIndexInspection.Status.REFUSED);
+    Files.delete(index.resolve("lock"));
+    Files.delete(index);
     Files.move(root.resolve("index"), index);
     Files.createFile(root.resolve(".ae-conversion"));
     assertEquals(
         OwnershipIndexInspection.Status.UNREADABLE,
         OwnershipIndexInspection.inspect(root, accepted).status());
+  }
+
+  @Test
+  void aWorldWithTheLockAloneHasNoIndexYet() throws IOException {
+    Files.createDirectory(index);
+    expect(world(null, 0), OwnershipIndexInspection.Status.ABSENT);
+    var lock = Files.createFile(index.resolve("lock"));
+    expect(world(null, 0), OwnershipIndexInspection.Status.ABSENT);
+
+    Files.createFile(index.resolve("other"));
+    expect(world(null, 0), OwnershipIndexInspection.Status.REFUSED);
+    Files.delete(index.resolve("other"));
+    Files.delete(lock);
+    Files.createSymbolicLink(lock, root.resolve("elsewhere"));
+    expect(world(null, 0), OwnershipIndexInspection.Status.REFUSED);
+  }
+
+  @Test
+  void theLockAndStagedFilesBesideAnIndexAreNotPartOfIt() throws IOException {
+    receipt(false, manifest(false));
+    var world = world(null, 0);
+    Files.createFile(index.resolve("lock"));
+    var staged = Files.createDirectory(index.resolve("staged"));
+    Files.writeString(staged.resolve("a".repeat(64)), "staged");
+    expect(world, OwnershipIndexInspection.Status.RECORDED);
+
+    Files.writeString(staged.resolve("notes"), "not the engine's");
+    expect(world, OwnershipIndexInspection.Status.REFUSED);
+    Files.delete(staged.resolve("notes"));
+    Files.delete(manifest);
+    expect(world, OwnershipIndexInspection.Status.REFUSED);
   }
 }
