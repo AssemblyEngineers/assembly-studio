@@ -91,12 +91,68 @@ public final class ToolClient {
     }
   }
 
-  public record PickSpec(String name, List<String> kinds, int min, int max) {
+  public record KindMatch(String component, String kind) {}
+
+  /// The advertised union of kind names loses the distinction between components.
+  public record AspectRule(String id, List<String> explicitKinds, List<KindMatch> matches) {
+    public AspectRule {
+      explicitKinds = List.copyOf(explicitKinds);
+      matches = List.copyOf(matches);
+      orderedKinds(explicitKinds);
+      if (new HashSet<>(matches).size() != matches.size())
+        throw new IllegalArgumentException("Repeated kind match");
+    }
+
+    private boolean accepts(String component, String kind) {
+      return explicitKinds.contains(kind) || matches.contains(new KindMatch(component, kind));
+    }
+
+    private List<String> kinds() {
+      var names = new HashSet<>(explicitKinds);
+      matches.forEach(match -> names.add(match.kind()));
+      return names.stream().sorted().toList();
+    }
+  }
+
+  public record PickSpec(
+      String name, List<String> kinds, int min, int max, Optional<AspectRule> rule) {
+    public PickSpec(String name, List<String> kinds, int min, int max) {
+      this(name, kinds, min, max, Optional.empty());
+    }
+
     public PickSpec {
       kinds = List.copyOf(kinds);
-      if (kinds.isEmpty() || min < 0 || max > 64 || min > max)
+      if (min < 0
+          || max > 64
+          || min > max
+          || (rule.isEmpty() && kinds.isEmpty())
+          || (rule.isPresent() && !rule.get().kinds().equals(kinds)))
         throw new IllegalArgumentException("Invalid pick declaration");
       orderedKinds(kinds);
+    }
+
+    public boolean accepts(String component, String kind) {
+      return rule.isPresent() ? rule.get().accepts(component, kind) : kinds.contains(kind);
+    }
+
+    private static PickSpec of(Object pick) {
+      var rule =
+          Wire.optionalString(pick, "aspect")
+              .map(id ->
+                  new AspectRule(
+                      id,
+                      Wire.strings(pick, "explicitKinds"),
+                      Wire.array(pick, "matches").stream()
+                          .map(match ->
+                              new KindMatch(
+                                  Wire.string(match, "component"), Wire.string(match, "kind")))
+                          .toList()));
+      return new PickSpec(
+          Wire.string(pick, "name"),
+          Wire.strings(pick, "kinds"),
+          Math.toIntExact(Wire.integer(pick, "min")),
+          Math.toIntExact(Wire.integer(pick, "max")),
+          rule);
     }
   }
 
@@ -143,18 +199,37 @@ public final class ToolClient {
     };
   }
 
-  public record PickState(
-      String name, List<String> kinds, int min, int max, List<String> elements) {
+  public record PickState(PickSpec spec, List<String> elements) {
+    public PickState(String name, List<String> kinds, int min, int max, List<String> elements) {
+      this(new PickSpec(name, kinds, min, max), elements);
+    }
+
     public PickState {
-      kinds = List.copyOf(kinds);
       elements = List.copyOf(elements);
-      if (kinds.isEmpty() || min < 0 || max > 64 || min > max)
-        throw new IllegalArgumentException("Invalid pick declaration");
-      orderedKinds(kinds);
-      if (elements.size() > max
-          || (!elements.isEmpty() && elements.size() < min)
+      if (elements.size() > spec.max()
+          || (!elements.isEmpty() && elements.size() < spec.min())
           || new HashSet<>(elements).size() != elements.size())
         throw new IllegalArgumentException("Invalid pick selection");
+    }
+
+    public String name() {
+      return spec.name();
+    }
+
+    public List<String> kinds() {
+      return spec.kinds();
+    }
+
+    public int min() {
+      return spec.min();
+    }
+
+    public int max() {
+      return spec.max();
+    }
+
+    public boolean accepts(String component, String kind) {
+      return spec.accepts(component, kind);
     }
   }
 
@@ -260,13 +335,7 @@ public final class ToolClient {
   private static List<PickState> picks(Object json) {
     var result =
         Wire.array(json, "picks").stream()
-            .map(pick ->
-                new PickState(
-                    Wire.string(pick, "name"),
-                    Wire.strings(pick, "kinds"),
-                    Math.toIntExact(Wire.integer(pick, "min")),
-                    Math.toIntExact(Wire.integer(pick, "max")),
-                    Wire.strings(pick, "elements")))
+            .map(pick -> new PickState(PickSpec.of(pick), Wire.strings(pick, "elements")))
             .toList();
     uniqueNames(result.stream().map(PickState::name).toList());
     return result;
@@ -443,14 +512,7 @@ public final class ToolClient {
               Wire.string(tool, "name"),
               Wire.strings(tool, "kinds"),
               handles,
-              Wire.array(tool, "picks").stream()
-                  .map(pick ->
-                      new PickSpec(
-                          Wire.string(pick, "name"),
-                          Wire.strings(pick, "kinds"),
-                          Math.toIntExact(Wire.integer(pick, "min")),
-                          Math.toIntExact(Wire.integer(pick, "max"))))
-                  .toList(),
+              Wire.array(tool, "picks").stream().map(PickSpec::of).toList(),
               Wire.array(tool, "ranges").stream()
                   .map(range -> new RangeSpec(Wire.string(range, "name")))
                   .toList(),

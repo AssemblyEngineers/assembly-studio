@@ -269,6 +269,17 @@ public final class ToolPanel {
           }
 
           @Override
+          public Optional<List<LanguageServer.Element>> pickElements() {
+            var elements = lsp.elements();
+            if (elements.isEmpty() && lsp.elementsSnapshot().isEmpty()) return Optional.empty();
+            return Optional.of(
+                elements.stream()
+                    .filter(
+                        element -> assembly == null || element.name().startsWith(assembly + "."))
+                    .toList());
+          }
+
+          @Override
           public boolean editsDesign() {
             return ToolPanel.editsDesign(moduleToolOwner);
           }

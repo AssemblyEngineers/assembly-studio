@@ -191,7 +191,7 @@ final class GestureEditors {
 
   /// Walks the station pointing back one step, which from the first station is the tool's pick.
   void stationBack() {
-    if (layer.stations().back() && session.unavailableReason("pick") == null) pick();
+    if (layer.stations().back() && finishPickReason() == null) pick();
   }
 
   /// Why Back cannot remove the last picked element, while the pick is open.
@@ -216,17 +216,23 @@ final class GestureEditors {
     String stopped = session.lostSessionReason();
     if (stopped != null) return stopped;
     String reason = session.unavailableReason("pick");
-    return reason != null || pickEditor == null ? reason : pickEditor.finishReason();
+    if (reason != null) return reason;
+    if (pickEditor != null) return pickEditor.finishReason();
+    return session.noPickCandidates() ? ToolSession.NO_PICK_CANDIDATES : null;
   }
 
   private @Nullable String pickSelectedReason() {
     if (pickEditor == null) return "Open Pick tool elements first.";
     String reason = session.unavailableReason("pick");
     if (reason != null) return reason;
+    if (!session.hasCandidates(pickEditor.state())) return ToolSession.NO_PICK_CANDIDATES;
     var selected = selection.current();
     if (selected == null) return "Select an element in 3D or Site.";
-    return pickEditor.addReason(
-        selected.members().element().name(), selected.members().element().kind());
+    var element = selected.members().element();
+    String refusal = pickEditor.addReason(element.name(), element.component(), element.kind());
+    return refusal != null
+        ? refusal
+        : session.pickTargetRefusal(pickEditor.state(), element.name());
   }
 
   /// Each pick needs the state returned by the preceding one. The session only calls the
@@ -256,7 +262,8 @@ final class GestureEditors {
           });
       return;
     }
-    pickEditor = new ToolPickEditor(session.picks(), context, this::updatePick);
+    pickEditor =
+        new ToolPickEditor(session.picks(), context, this::updatePick, session::hasCandidates);
     layer.pickEditor(pickEditor);
     updatePick();
     updates.focusCanvas();

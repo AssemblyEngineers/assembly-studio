@@ -206,6 +206,55 @@ class ToolGestureEditorsTest {
   }
 
   @Test
+  void qualifiedChoicesUseTheComponentAndShowEmptyRulesBesideUsableOnes() throws Exception {
+    var rule =
+        new ToolClient.AspectRule(
+            "sample.music:tunable",
+            List.of("drum"),
+            List.of(new ToolClient.KindMatch("sample.brass", "bell")));
+    var mixed =
+        new ToolClient.PickState(
+            new ToolClient.PickSpec("sources", List.of("bell", "drum"), 1, 2, Optional.of(rule)),
+            List.of());
+    var empty = new ToolClient.PickState("other", List.of("pipe"), 1, 1, List.of());
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var editor =
+          new ToolPickEditor(
+              List.of(mixed, empty),
+              context(new ArrayList<>()),
+              () -> {},
+              state -> state.equals(mixed));
+      assertNotNull(editor.addReason("a", "sample.wind", "bell"));
+      assertNull(editor.addReason("a", "sample.brass", "bell"));
+      assertNull(editor.addReason("b", "sample.wind", "drum"));
+      var choose =
+          descendants(editor).stream()
+              .filter(javax.swing.JComboBox.class::isInstance)
+              .map(javax.swing.JComboBox.class::cast)
+              .findFirst()
+              .orElseThrow();
+      choose.setSelectedIndex(1);
+      assertEquals("Nothing in this design fits.", editor.finishReason());
+      assertTrue(
+          descendants(editor).stream()
+              .filter(JButton.class::isInstance)
+              .map(JButton.class::cast)
+              .noneMatch(button ->
+                  button.isVisible()
+                      && "tools.pick-selected"
+                          .equals(button.getClientProperty("studio.actionId"))));
+      assertTrue(
+          descendants(editor).stream()
+              .filter(JTextArea.class::isInstance)
+              .map(JTextArea.class::cast)
+              .anyMatch(area -> area.getText().equals("Nothing in this design fits.")));
+      choose.setSelectedIndex(0);
+      assertTrue(findButton(editor, "tools.pick-selected").isVisible());
+    });
+  }
+
+  @Test
   void picksKeepUserOrderAndRejectWrongKindsDuplicatesAndExcessElements() throws Exception {
     var state = state("declarations", "initial-inputs");
     SwingUtilities.invokeAndWait(() -> {
