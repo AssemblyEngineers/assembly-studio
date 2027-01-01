@@ -34,6 +34,7 @@ import java.util.stream.Stream;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 import javax.swing.JButton;
+import javax.swing.JComponent;
 import javax.swing.JFrame;
 import javax.swing.JLabel;
 import javax.swing.JToggleButton;
@@ -964,13 +965,19 @@ class NeedsSolveScreenshotTest {
               layout(view);
               layout(view);
               var button = named(view.elementInspector(), "earthworks-solve");
-              return button instanceof JButton solve
-                  && solve.isEnabled()
-                  && clickIfReady(view, solve);
+              if (!(button instanceof JButton solve) || !solve.isEnabled()) return false;
+              return clickIfReady(view, solve);
             }),
         () ->
             "The live Earthworks Solve action did not become clickable: "
-                + edt(() -> view.unavailableReason("extension.earthworks.action.solve")));
+                + edt(() ->
+                    view.unavailableReason("extension.earthworks.action.solve")
+                        + " / "
+                        + whyNotClickable(view, named(view.elementInspector(), "earthworks-solve"))
+                        + " / state "
+                        + text(view.elementInspector(), "earthworks-solve-state")
+                        + " / status "
+                        + view.statusBar().message()));
     SolvePreviewSteps.start(view);
   }
 
@@ -1310,6 +1317,50 @@ class NeedsSolveScreenshotTest {
     var local = SwingUtilities.convertPoint(root, point, hit);
     clickAt(hit, local.x, local.y);
     return true;
+  }
+
+  /// What a failed wait for a click saw, since a disabled, a covered and a scrolled away button
+  /// have different causes.
+  private static String whyNotClickable(Container root, Component button) {
+    if (button == null) return "no button";
+    var point =
+        SwingUtilities.convertPoint(button, button.getWidth() / 2, button.getHeight() / 2, root);
+    var hit = SwingUtilities.getDeepestComponentAt(root, point.x, point.y);
+    return "showing %s, enabled %s, size %s, visible part %s, center %s, covered by %s, tooltip %s"
+            .formatted(
+                button.isVisible(),
+                button.isEnabled(),
+                button.getSize(),
+                ((JComponent) button).getVisibleRect(),
+                point,
+                hit == button
+                    ? "nothing"
+                    : hit == null ? "no part" : hit.getClass() + hit.getName(),
+                ((JComponent) button).getToolTipText())
+        + around(button);
+  }
+
+  /// The parts that hold a component, from the inside out.
+  private static String around(Component part) {
+    var said = new StringBuilder();
+    for (Component at = part; at != null; at = at.getParent()) {
+      said.append("\n  ")
+          .append(at.getClass().getSimpleName())
+          .append(" ")
+          .append(at.getName())
+          .append(" ")
+          .append(at.getBounds())
+          .append(" wants ")
+          .append(at.getPreferredSize())
+          .append(" least ")
+          .append(at.getMinimumSize())
+          .append(at.isValid() ? " valid" : " invalid")
+          .append(at.isVisible() ? "" : " hidden");
+      if (at instanceof Container container && container.getLayout() != null) {
+        said.append(" ").append(container.getLayout().getClass().getSimpleName());
+      }
+    }
+    return said.toString().replace("java.awt.", "");
   }
 
   private static void clickAt(Component hit, int x, int y) {
