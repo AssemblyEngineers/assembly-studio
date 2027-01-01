@@ -2058,6 +2058,9 @@ class ToolDiscoveryTest {
     Catalog nextCatalog() throws Exception {
       var toolList = tools.poll(5, TimeUnit.SECONDS);
       assertNotNull(toolList, "Expected an automatic tool discovery request");
+      // The request is seen here before the catalog listens for its answer. An answer given in
+      // between arrives an event later than the test expects.
+      edt(() -> {});
       return new Catalog(toolList);
     }
 
