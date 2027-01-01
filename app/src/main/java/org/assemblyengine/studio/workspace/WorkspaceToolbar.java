@@ -995,8 +995,9 @@ final class WorkspaceToolbar extends StudioPanel {
       button.setName("extension-action-" + id);
       // Keep unavailable tools in the focus order so their explanations can be reached.
       button.addActionListener(event -> {
-        if (extensionArea.below != null || context.unavailableReason(id) == null)
-          MenuBars.dispatch(context, id);
+        // A check can begin between the pointer going down and up. The refusal then has to be said,
+        // or the press looks lost.
+        MenuBars.dispatch(context, id);
         refreshExtensionAvailability();
       });
       setLayout(null);

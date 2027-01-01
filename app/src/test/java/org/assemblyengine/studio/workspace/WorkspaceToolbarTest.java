@@ -48,6 +48,7 @@ import javax.swing.plaf.UIResource;
 import javax.swing.plaf.basic.BasicPopupMenuUI;
 import org.assemblyengine.studio.actions.ActionContext;
 import org.assemblyengine.studio.actions.Actions;
+import org.assemblyengine.studio.actions.SiteActions;
 import org.assemblyengine.studio.api.Contributions.SolveStanding;
 import org.assemblyengine.studio.api.Contributions.SolveStatus;
 import org.assemblyengine.studio.theme.StudioTheme;
@@ -604,6 +605,50 @@ class WorkspaceToolbarTest {
       graphics.dispose();
     }
     return image.getRGB(0, 0, 2 * width, 2 * height, null, 0, 2 * width);
+  }
+
+  @Test
+  void aToolThatBecameUnavailableBeforeThePressSaysWhyAndDoesNotRun() throws Exception {
+    var said = new ArrayList<String>();
+    var invoked = new ArrayList<String>();
+    var reason = new AtomicReference<String>();
+    var actions = new SiteActions();
+    ExtensionUiFixture.edt(() -> {
+      actions.register(SiteActions.SiteAction.of("extension.test.grade", "Grade area", () -> {}));
+      StudioTheme.install(Theme.DARK);
+      var toolbar =
+          new WorkspaceToolbar(
+              "Depot",
+              WorkspaceToolbar.Mode.LOCAL,
+              new ToolbarActions(List.of(), invoked) {
+                @Override
+                public String unavailableReason(String id) {
+                  return reason.get();
+                }
+
+                @Override
+                public void status(String text) {
+                  said.add(text);
+                }
+
+                @Override
+                public SiteActions siteActions() {
+                  return actions;
+                }
+              });
+      toolbar.extensionGroups(
+          List.of(changingTool(new AtomicBoolean(), "Set a grade.", "area", "A")));
+      var tool = toolButton(toolbar.previewTools(), "extension.test.grade");
+      reason.set("Wait for the design check to finish.");
+      tool.doClick();
+      assertEquals(List.of("Wait for the design check to finish."), said);
+      assertEquals(List.of(), invoked);
+
+      reason.set(null);
+      tool.doClick();
+      assertEquals(List.of("extension.test.grade"), invoked);
+      return null;
+    });
   }
 
   private static ChangingTool createChangingTool() {
