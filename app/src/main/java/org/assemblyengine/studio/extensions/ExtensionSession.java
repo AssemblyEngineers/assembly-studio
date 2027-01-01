@@ -64,24 +64,28 @@ public final class ExtensionSession implements AutoCloseable {
   private boolean started;
   private boolean stale;
   private boolean checkIncomplete;
-  private volatile Check current = new Check(false);
+  private volatile Check current = new Check(CheckMode.INITIAL);
   private int lifecycleDepth;
   private @Nullable Check deferred;
 
-  /// Identity for one lock check, including prompts or saved answers that arrive after it. Only the
-  /// fingerprint is shared with the watcher. The remaining state belongs to the EDT.
+  private enum CheckMode {
+    INITIAL,
+    RETRIED,
+    RETRY_ONLY
+  }
+
+  /// The watcher can revoke a check while the EDT is busy. Its mode is fixed before publication.
   private static final class Check {
-    final boolean retried;
+    final CheckMode mode;
     volatile @Nullable Optional<String> fingerprint;
     final CompletableFuture<Void> obsolete = new CompletableFuture<>();
     @Nullable Future<?> work;
     @Nullable Long connection;
     boolean checking = true;
     boolean retryable;
-    volatile boolean retryOnly;
 
-    Check(boolean retried) {
-      this.retried = retried;
+    Check(CheckMode mode) {
+      this.mode = mode;
     }
   }
 
@@ -339,7 +343,7 @@ public final class ExtensionSession implements AutoCloseable {
 
   /// A retry starts with a fresh lock and a fresh connection, never a cached verdict.
   public void retry() {
-    if (canRetry()) reload(false);
+    if (canRetry()) reload(CheckMode.INITIAL);
   }
 
   /// A restart while a question is open retires that offer before its answer can start code.
@@ -440,9 +444,9 @@ public final class ExtensionSession implements AutoCloseable {
   private void reportChange(Check check) {
     // An approved start may already be waiting on the EDT. Revoke its authority before posting
     // the cleanup, even when a dialog or other work prevents the EDT from running immediately.
-    if (check.retryOnly || !check.obsolete.complete(null)) return;
+    if (check.mode == CheckMode.RETRY_ONLY || !check.obsolete.complete(null)) return;
     SwingUtilities.invokeLater(() -> {
-      if (live() && current == check && !check.retryOnly) lockChanged();
+      if (live() && current == check) lockChanged();
     });
   }
 
@@ -722,7 +726,7 @@ public final class ExtensionSession implements AutoCloseable {
     var connection = check.connection;
     if (connection == null) return true;
     if (language != null && ComponentCompatibility.current(language, connection)) return true;
-    var replacement = retire(false);
+    var replacement = retire(CheckMode.INITIAL);
     replacement.fingerprint = check.fingerprint;
     unavailable(replacement, List.of());
     return false;
@@ -777,7 +781,7 @@ public final class ExtensionSession implements AutoCloseable {
   private void lockChanged() {
     if (world != null) {
       if (current.checking && current.connection == null) changedDuringCheck(current);
-      else reload(false);
+      else reload(CheckMode.INITIAL);
       return;
     }
     invalidate(
@@ -787,17 +791,15 @@ public final class ExtensionSession implements AutoCloseable {
   }
 
   private void changedDuringCheck(Check check) {
-    if (!check.retried) {
-      reload(true);
+    if (check.mode == CheckMode.INITIAL) {
+      reload(CheckMode.RETRIED);
       return;
     }
-    var stopped = retire(false);
-    stopped.retryOnly = true;
-    unavailable(stopped, List.of());
+    unavailable(retire(CheckMode.RETRY_ONLY), List.of());
   }
 
-  private void reload(boolean retried) {
-    var next = retire(retried);
+  private void reload(CheckMode mode) {
+    var next = retire(mode);
     if (!active(next)) return;
     host().loadNotices(List.of());
     availabilityChanged();
@@ -808,9 +810,9 @@ public final class ExtensionSession implements AutoCloseable {
     else deferred = next;
   }
 
-  private Check retire(boolean retried) {
+  private Check retire(CheckMode mode) {
     var previous = current;
-    var next = new Check(retried);
+    var next = new Check(mode);
     current = next;
     if (previous.work != null) previous.work.cancel(true);
     clearAttempts();
