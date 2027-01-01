@@ -101,6 +101,7 @@ public final class Proposal {
 
   private final Path site;
   private final @Nullable WorldFormat world;
+  private final Annotations annotations;
   private final CheckpointStore store;
   private final Path state;
   private final AtomicBoolean staleReview = new AtomicBoolean();
@@ -162,6 +163,7 @@ public final class Proposal {
   private Proposal(Path site, CheckpointStore store, @Nullable WorldFormat world) {
     this.site = site;
     this.world = world;
+    this.annotations = new Annotations(site, world);
     this.store = store;
     this.state = store.directory().resolve(STATE);
   }
@@ -934,7 +936,7 @@ public final class Proposal {
                 note,
                 before.cells(),
                 after.cells(),
-                Annotations.read(site).stream()
+                annotations.read().stream()
                     .filter(annotation ->
                         annotation.proposal().orElse(checkpoint.id()) == checkpoint.id())
                     .toList())
@@ -1362,7 +1364,7 @@ public final class Proposal {
     undoable = false;
     prior = Prior.NONE;
     writeState(decisions);
-    Annotations.removeProposal(site, checkpoint.id());
+    annotations.removeProposal(checkpoint.id());
   }
 
   private static @Nullable String decode(byte[] bytes) {
@@ -1407,7 +1409,7 @@ public final class Proposal {
     acceptedSolve = List.of();
     try {
       writeState(decisions);
-      Annotations.removeProposal(site, checkpoint.id());
+      annotations.removeProposal(checkpoint.id());
     } finally {
       publishView();
     }
@@ -1668,7 +1670,7 @@ public final class Proposal {
     acceptedSolve = List.of();
     namedSource = null;
     writeState(decisions);
-    Annotations.removeProposal(site, checkpoint.id());
+    annotations.removeProposal(checkpoint.id());
   }
 
   /// What closing a held review by way of copies did.
@@ -1782,8 +1784,7 @@ public final class Proposal {
     var kept = new ArrayList<Annotation>();
     for (var comment : comments)
       kept.add(
-          Annotations.append(
-              site,
+          annotations.append(
               checkpoint.id(),
               comment.element(),
               comment.file(),

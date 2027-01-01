@@ -51,7 +51,9 @@ import org.assemblyengine.studio.cli.MutationRuns;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.demo.DemoSiteFixture;
 import org.assemblyengine.studio.lsp.LanguageServer;
+import org.assemblyengine.studio.lsp.LanguageServerSession;
 import org.assemblyengine.studio.lsp.UnavailableLanguageServer;
+import org.assemblyengine.studio.lsp.WorldServeFixture;
 import org.assemblyengine.studio.proposal.Annotation;
 import org.assemblyengine.studio.proposal.Annotations;
 import org.assemblyengine.studio.serve.MemberValue;
@@ -1039,22 +1041,63 @@ class AnnotationsPanelTest {
         "annotation-inline-errors", theme, dialog, edt(dialog::getPreferredSize));
   }
 
+  @Test
+  void convertedNotesNeedBothTheDeclarationAndItsFileBeforeLinking() throws Exception {
+    var fixture = copyEarthworks();
+    var site = fixture.site();
+    var point = new Annotation.Position(6, -60, 7);
+    var exact = new Annotations.Target("grade", Optional.of("grade.ae"), Optional.empty());
+    var other = new Annotations.Target("grade", Optional.of("other.ae"), Optional.empty());
+    var bare = new Annotations.Target("grade", Optional.empty(), Optional.empty());
+    var linked = Annotations.appendAt(site, point, "Check the edge", Optional.of(exact)).note();
+    var uncertain = Annotations.appendAt(site, point, "Check the slope", Optional.of(other)).note();
+    var missingFile = Annotations.appendAt(site, point, "Check the step", Optional.of(bare)).note();
+    var bytes = Files.readAllBytes(Annotations.file(site));
+    openEarthworks(fixture, Theme.DARK);
+    var notes = new Annotations(site, WorldServeFixture.scope(fixture.engine(), site).world());
+    assertEquals(List.of(linked, uncertain, missingFile), notes.read());
+    assertTrue(java.util.Arrays.equals(bytes, Files.readAllBytes(notes.file())));
+    SwingUtilities.invokeAndWait(() -> {
+      assertEquals("Linked", AnnotationsTestHooks.link(panel, linked));
+      assertEquals("bay.grade · bay/grade.ae", AnnotationsTestHooks.linkText(panel, linked));
+      assertEquals("Uncertain", AnnotationsTestHooks.link(panel, uncertain));
+      assertEquals("Uncertain", AnnotationsTestHooks.link(panel, missingFile));
+      AnnotationsTestHooks.select(panel, uncertain.id());
+      assertNull(view.unavailableReason("annotations.relink"));
+      view.run("annotations.relink");
+    });
+    awaitAnnotation(() -> edtUnchecked(() -> !panel.saving()));
+    var relinked = notes.read().get(1);
+    assertKept(uncertain, relinked);
+    assertEquals(Optional.of("bay.grade"), relinked.element());
+    assertEquals(Optional.of("bay/grade.ae"), relinked.file());
+    undoWithKeys(find(panel, JList.class), "Undo Link to selected element");
+    awaitAnnotation(() -> edtUnchecked(() -> !panel.saving()));
+    assertEquals(List.of(linked, uncertain, missingFile), notes.read());
+    assertFalse(Files.exists(Annotations.file(site)));
+  }
+
   @ParameterizedTest
   @EnumSource(Theme.class)
   void realWorkspaceRecordsTheSelectedShapeAndSharesUndoForTheWholeLifecycle(Theme theme)
       throws Exception {
-    Path site = openEarthworks(theme);
-    String design = Files.readString(site.resolve("grade.ae"));
+    var fixture = copyEarthworks();
+    openEarthworks(fixture, theme);
+    var site = fixture.site();
+    var notes = new Annotations(site, WorldServeFixture.scope(fixture.engine(), site).world());
+    String design = Files.readString(site.resolve("bay/grade.ae"));
     var position = new Annotation.Position(6, -60, 7);
     var annotation = addGradeAnnotation(position);
-    assertEquals(Optional.of("grade"), annotation.element());
-    assertEquals(Optional.of("grade.ae"), annotation.file());
+    assertEquals(Optional.of("bay.grade"), annotation.element());
+    assertEquals(Optional.of("bay/grade.ae"), annotation.file());
     assertEquals(Optional.of(position), annotation.at());
-    assertEquals("grade › Area 1", annotation.addressLabel());
+    assertEquals("bay.grade › Area 1", annotation.addressLabel());
     var part = annotation.memberAddress().orElseThrow().part();
     assertEquals("areas", part.member());
     assertEquals(0, part.row());
-    assertEquals(List.of(annotation), Annotations.read(site));
+    assertEquals(List.of(annotation), notes.read());
+    assertEquals(site.resolve(".ae-world/studio/bay/studio/annotations.json"), panel.file());
+    assertFalse(Files.exists(Annotations.file(site)));
 
     var list =
         edt(() -> {
@@ -1079,7 +1122,7 @@ class AnnotationsPanelTest {
         edtUnchecked(() ->
             !panel.saving()
                 && "Check the revised grade level.".equals(panel.notes().getFirst().note())));
-    assertEquals("Check the revised grade level.", Annotations.read(site).getFirst().note());
+    assertEquals("Check the revised grade level.", notes.read().getFirst().note());
     undoWithKeys(list, "Undo Edit annotation");
     awaitAnnotation(() ->
         edtUnchecked(
@@ -1104,25 +1147,30 @@ class AnnotationsPanelTest {
           .actionPerformed(new ActionEvent(list, ActionEvent.ACTION_PERFORMED, id.toString()));
     });
     awaitAnnotation(() -> edtUnchecked(() -> !panel.saving() && panel.notes().isEmpty()));
-    assertTrue(Annotations.read(site).isEmpty());
+    assertTrue(notes.read().isEmpty());
     undoWithKeys(findNamed(panel, "annotationsEmptyAction"), "Undo Remove annotation");
     awaitStatus(Annotation.Status.DONE);
-    assertEquals("grade › Area 1", Annotations.read(site).getFirst().addressLabel());
-    assertEquals(design, Files.readString(site.resolve("grade.ae")));
+    assertEquals("bay.grade › Area 1", notes.read().getFirst().addressLabel());
+    assertEquals(design, Files.readString(site.resolve("bay/grade.ae")));
 
+    reopen(fixture);
+    editReopenedAnnotation(notes, annotation.id());
+  }
+
+  private void reopen(EarthworksSite fixture) throws Exception {
     SwingUtilities.invokeAndWait(view::dispose);
     view = null;
+    var model = EarthworksWorkspaceFixture.world(fixture);
     var reopened =
         edt(() -> {
-          view = new WorkspaceView(DemoSite.openLocal(site));
+          view = new WorkspaceView(model);
           panel = find(view, AnnotationsPanel.class);
           return view;
         });
     WorkspaceTestSupport.awaitLoaded(reopened);
-    editReopenedAnnotation(site, annotation.id());
   }
 
-  private void editReopenedAnnotation(Path site, String id) throws Exception {
+  private void editReopenedAnnotation(Annotations notes, String id) throws Exception {
     var original = edt(() -> panel.notes().getFirst());
     assertEquals(id, original.id());
     assertEquals(Annotation.Status.DONE, original.status());
@@ -1133,7 +1181,7 @@ class AnnotationsPanelTest {
         edt(() -> {
           var form = find(dialog, FormLayout.Form.class);
           var field = (JTextField) form.fieldAt(0, 0);
-          assertEquals("grade › Area 1", dialog.introText().getText());
+          assertEquals("bay.grade › Area 1", dialog.introText().getText());
           assertEquals("6", field.getText());
           assertEquals("annotations.edit", dialog.defaultButton().getActionCommand());
           field.setText("-17.5");
@@ -1144,13 +1192,13 @@ class AnnotationsPanelTest {
               field.getAccessibleContext().getAccessibleDescription());
           return field;
         });
-    assertEquals(List.of(original), Annotations.read(site));
+    assertEquals(List.of(original), notes.read());
     SwingUtilities.invokeAndWait(() -> {
       x.setText("-17");
       dialog.defaultButton().doClick(0);
     });
     awaitAnnotation(() -> edtUnchecked(dialog::dismissed));
-    var saved = Annotations.read(site).getFirst();
+    var saved = notes.read().getFirst();
     assertEquals(Optional.of(new Annotation.Position(-17, -60, 7)), saved.at());
     assertEquals(original.id(), saved.id());
     assertEquals(original.element(), saved.element());
@@ -1169,7 +1217,7 @@ class AnnotationsPanelTest {
       var y = (JTextField) form.fieldAt(1, 0);
       var z = (JTextField) form.fieldAt(2, 0);
       assertEquals(List.of("7", "-56", "7"), List.of(x.getText(), y.getText(), z.getText()));
-      assertEquals("grade › Area 1", dialog.introText().getText());
+      assertEquals("bay.grade › Area 1", dialog.introText().getText());
       x.setText(Integer.toString(at.x()));
       y.setText(Integer.toString(at.y()));
       z.setText(Integer.toString(at.z()));
@@ -1212,12 +1260,13 @@ class AnnotationsPanelTest {
     }
   }
 
-  private Path openEarthworks(Theme theme) throws Exception {
-    var fixture =
-        EarthworksSite.copyTo(
-            root.resolve("site"), EarthworksSite.Contents.SAVED_WITHOUT_STUDIO_STATE);
-    var site = fixture.site();
-    var model = DemoSite.openLocal(site);
+  private EarthworksSite copyEarthworks() throws Exception {
+    return EarthworksSite.copyTo(
+        root.resolve("site"), EarthworksSite.Contents.SAVED_WITHOUT_STUDIO_STATE);
+  }
+
+  private void openEarthworks(EarthworksSite fixture, Theme theme) throws Exception {
+    var model = EarthworksWorkspaceFixture.world(fixture);
     var preferences = fixture.preferences(root.resolve("state"));
     SwingUtilities.invokeAndWait(() -> {
       StudioTheme.install(theme);
@@ -1226,14 +1275,15 @@ class AnnotationsPanelTest {
     });
     WorkspaceTestSupport.awaitLoaded(view);
     edt(view::extensionSession).ready().get(15, TimeUnit.SECONDS);
-    awaitAnnotation(() -> model.lsp().elements().stream().anyMatch(e -> e.name().equals("grade")));
-    SwingUtilities.invokeAndWait(() -> view.selectElementForTest("grade"));
+    var server = (LanguageServerSession) model.lsp();
+    new EarthworksWorkspaceFixture(fixture, preferences).selectWorldInputs(server);
+    EarthworksWorkspaceFixture.awaitWorldGrade(server, 60);
+    SwingUtilities.invokeAndWait(() -> view.reveal("bay.grade"));
     awaitAnnotation(() ->
         edtUnchecked(() -> {
           ShapeId address = view.elementInspector().currentAddress();
           return address != null && address.member().equals("areas") && address.row() == 0;
         }));
-    return site;
   }
 
   private static JMenuItem menuItem(JPopupMenu menu, String id) {

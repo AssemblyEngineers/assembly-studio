@@ -18,6 +18,7 @@ import org.assemblyengine.studio.workspace.site.ElementSelection;
 /// sees then.
 final class AgentSiteContext {
   private final Path root;
+  private final Path notes;
   private final ElementSelection selection;
   private final Supplier<Path> openFile;
   private final Supplier<Camera> camera;
@@ -34,7 +35,19 @@ final class AgentSiteContext {
       Supplier<Camera> camera,
       Supplier<List<Findings.Finding>> findings,
       Supplier<CommandFlow.Inputs> used) {
+    this(root, selection, openFile, camera, findings, used, Annotations.file(root));
+  }
+
+  AgentSiteContext(
+      Path root,
+      ElementSelection selection,
+      Supplier<Path> openFile,
+      Supplier<Camera> camera,
+      Supplier<List<Findings.Finding>> findings,
+      Supplier<CommandFlow.Inputs> used,
+      Path notes) {
     this.root = root;
+    this.notes = notes;
     this.selection = selection;
     this.openFile = openFile;
     this.camera = camera;
@@ -53,7 +66,7 @@ final class AgentSiteContext {
             findings.get().stream()
                 .map(f -> f.severity() + " " + f.code() + " " + f.place() + ": " + f.message())
                 .toList(),
-            Annotations.file(root).toString(),
+            notes.toString(),
             // A fetch stores several snapshots, such as the whole site and its tiles. The agent is
             // told the one the site uses, so a plan it makes is made from what Studio checks.
             Objects.requireNonNullElse(inputs.snapshot(), ""),

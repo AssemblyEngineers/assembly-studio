@@ -34,7 +34,9 @@ import javax.swing.Timer;
 import javax.swing.event.DocumentEvent;
 import javax.swing.event.DocumentListener;
 import javax.swing.text.DefaultEditorKit;
+import org.assemblyengine.studio.artifacts.WorldFormat;
 import org.assemblyengine.studio.proposal.Annotation;
+import org.assemblyengine.studio.proposal.Annotations;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.Icons;
@@ -101,6 +103,7 @@ final class AgentDraft {
 
   private final Path site;
   private final Supplier<List<Annotation>> notes;
+  private @Nullable WorldFormat world;
   private final Runnable changed;
   private final Function<Path, FileStamp> stamps;
   private final DraftField field = new DraftField();
@@ -254,15 +257,21 @@ final class AgentDraft {
     for (var chip : chips.values()) chip.allow(!locked);
   }
 
+  void world(WorldFormat world) {
+    this.world = world;
+  }
+
+  private Optional<Path> file(Annotation note) {
+    if (world != null) return Annotations.worldDesign(world, note).map(site::resolve);
+    return note.file().map(name -> site.resolve(name).normalize());
+  }
+
   private void poll() {
     if (stopNotes == null) check();
     if (reading) return;
     var files = new LinkedHashMap<Chip, Path>();
     for (var chip : chips.values())
-      chip.attached
-          .note()
-          .file()
-          .ifPresent(name -> files.put(chip, site.resolve(name).normalize()));
+      file(chip.attached.note()).ifPresent(path -> files.put(chip, path));
     if (files.isEmpty()) return;
     reading = true;
     long version = attachmentsVersion;
@@ -388,10 +397,10 @@ final class AgentDraft {
   /// refresh, a removal or a close makes an earlier answer a no-op.
   private void stamp(Chip chip, Annotation note) {
     long request = ++chip.request;
-    var named = note.file();
+    var named = file(note);
     chip.pending = named.isPresent();
     if (!chip.pending) return;
-    var file = site.resolve(named.orElseThrow()).normalize();
+    var file = named.orElseThrow();
     try {
       reader.execute(() -> {
         var read = FileStamp.ABSENT;

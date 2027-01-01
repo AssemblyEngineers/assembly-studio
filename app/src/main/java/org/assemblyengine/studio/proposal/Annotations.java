@@ -6,6 +6,7 @@ import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
@@ -21,13 +22,17 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.function.Predicate;
 import java.util.regex.Pattern;
+import org.assemblyengine.studio.artifacts.SiteWriteLock;
+import org.assemblyengine.studio.artifacts.WorldFormat;
+import org.assemblyengine.studio.checkpoint.SiteFiles;
+import org.assemblyengine.studio.contracts.DesignFiles;
 import org.assemblyengine.studio.contracts.DurableFiles;
-import org.assemblyengine.studio.contracts.NewerWorld;
+import org.assemblyengine.studio.contracts.SitePath;
 import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.shapes.ElementShapes.ShapeId;
 import org.jspecify.annotations.Nullable;
 
-/// Shared working notes in `.ae/studio/annotations.json`.
+/// Shared working notes for a legacy site or one inspected assembly.
 ///
 /// Read and merge edits off the event dispatch thread so concurrent saves can be retried. The file
 /// format is defined in `contracts/annotations.schema.json`.
@@ -39,13 +44,30 @@ public final class Annotations {
   private static final String UNCERTAIN = "studioAssociationUncertain";
   private static final String KIND = "studioElementKind";
 
-  private Annotations() {}
+  private final SiteWriteLock layout;
+  private final Path relative;
+
+  public Annotations(Path site, @Nullable WorldFormat world) {
+    layout = new SiteWriteLock(site, world);
+    relative =
+        world == null
+            ? Path.of(".ae", "studio", "annotations.json")
+            : Path.of(".ae-world", "studio", world.assembly(), "studio", "annotations.json");
+  }
+
+  public Path file() {
+    return layout.root().resolve(relative);
+  }
+
+  private static Annotations legacy(Path site) {
+    return new Annotations(site, null);
+  }
 
   private static final BeforeMove NO_INTERLEAVING = () -> {};
 
   /// Where the annotations of `site` are kept, which need not exist yet.
   public static Path file(Path site) {
-    return site.resolve(".ae").resolve("studio").resolve("annotations.json");
+    return legacy(site).file();
   }
 
   /// What Studio recorded about a note's link beyond the published contract.
@@ -73,12 +95,20 @@ public final class Annotations {
 
   /// Reads validated notes, or none if the annotations file does not exist.
   public static List<Annotation> read(Path site) throws IOException {
-    return readNotes(site).annotations();
+    return legacy(site).read();
+  }
+
+  public List<Annotation> read() throws IOException {
+    return readNotes().annotations();
   }
 
   /// Reads validated notes and their recorded links, or none if the file does not exist.
   public static Notes readNotes(Path site) throws IOException {
-    var disk = disk(file(site));
+    return legacy(site).readNotes();
+  }
+
+  public Notes readNotes() throws IOException {
+    var disk = disk();
     return disk.bytes() == null ? new Notes(List.of(), Map.of()) : parseNotes(decode(disk.bytes()));
   }
 
@@ -254,7 +284,7 @@ public final class Annotations {
       Optional<Integer> line,
       String note)
       throws IOException {
-    return append(site, checkpoint, element, file, line, note, NO_INTERLEAVING);
+    return legacy(site).append(checkpoint, element, file, line, note, NO_INTERLEAVING);
   }
 
   @FunctionalInterface
@@ -271,12 +301,53 @@ public final class Annotations {
       String note,
       BeforeMove beforeMove)
       throws IOException {
+    return legacy(site).append(checkpoint, element, file, line, note, beforeMove);
+  }
+
+  public Annotation append(
+      long checkpoint,
+      Optional<String> element,
+      Optional<String> file,
+      Optional<Integer> line,
+      String note)
+      throws IOException {
+    return append(checkpoint, element, file, line, note, NO_INTERLEAVING);
+  }
+
+  private Annotation append(
+      long checkpoint,
+      Optional<String> element,
+      Optional<String> file,
+      Optional<Integer> line,
+      String note,
+      BeforeMove beforeMove)
+      throws IOException {
     var context = new LinkedHashMap<String, @Nullable Object>();
     context.put("proposal", checkpoint);
     element.ifPresent(value -> context.put("element", value));
     file.ifPresent(value -> context.put("file", value));
     line.ifPresent(value -> context.put("line", value.longValue()));
-    return append(site, note, context, beforeMove).note();
+    return append(note, context, beforeMove).note();
+  }
+
+  /// A converted note's local file belongs under the inspected assembly. A qualified note already
+  /// names a physical design. Reject mixed spellings and paths outside the assembly.
+  public static Optional<Path> worldDesign(WorldFormat world, Annotation note) {
+    var name = note.element().orElse("");
+    var file = note.file().orElse("");
+    var assembly = Path.of(world.assembly());
+    if (world.converted() && (name.isEmpty() || name.matches("[a-z][a-z0-9_]*"))) {
+      if (file.equals("assembly.ae")) file = Objects.requireNonNullElse(world.renamedDesign(), "");
+      file = world.assembly() + "/" + file;
+    } else if (!name.isEmpty() && !name.startsWith(world.assembly() + ".")) return Optional.empty();
+    try {
+      var path = Path.of(file);
+      return SitePath.slashed(path).equals(file) && DesignFiles.acceptsElements(path, assembly)
+          ? Optional.of(path)
+          : Optional.empty();
+    } catch (java.nio.file.InvalidPathException invalid) {
+      return Optional.empty();
+    }
   }
 
   /// The element a note is placed on.
@@ -309,7 +380,7 @@ public final class Annotations {
   /// Appends an open spatial point note and returns its undo step.
   public static NoteChange appendAt(
       Path site, Annotation.Position at, String note, Optional<Target> target) throws IOException {
-    return appendAt(site, at, note, target, NO_INTERLEAVING);
+    return legacy(site).appendAt(at, note, target, NO_INTERLEAVING);
   }
 
   static NoteChange appendAt(
@@ -319,25 +390,47 @@ public final class Annotations {
       Optional<Target> target,
       BeforeMove beforeMove)
       throws IOException {
+    return legacy(site).appendAt(at, note, target, beforeMove);
+  }
+
+  public NoteChange appendAt(Annotation.Position at, String note, Optional<Target> target)
+      throws IOException {
+    return appendAt(at, note, target, NO_INTERLEAVING);
+  }
+
+  private NoteChange appendAt(
+      Annotation.Position at, String note, Optional<Target> target, BeforeMove beforeMove)
+      throws IOException {
     var context = new LinkedHashMap<String, @Nullable Object>();
     context.put("at", coordinates(at));
     putTarget(context, target);
-    return append(site, note, context, beforeMove);
+    return append(note, context, beforeMove);
   }
 
   /// Appends an open spatial box note and returns its undo step.
   public static NoteChange appendBox(
       Path site, Annotation.Box box, String note, Optional<Target> target) throws IOException {
-    return appendBox(site, box, note, target, NO_INTERLEAVING);
+    return legacy(site).appendBox(box, note, target, NO_INTERLEAVING);
   }
 
   static NoteChange appendBox(
       Path site, Annotation.Box box, String note, Optional<Target> target, BeforeMove beforeMove)
       throws IOException {
+    return legacy(site).appendBox(box, note, target, beforeMove);
+  }
+
+  public NoteChange appendBox(Annotation.Box box, String note, Optional<Target> target)
+      throws IOException {
+    return appendBox(box, note, target, NO_INTERLEAVING);
+  }
+
+  private NoteChange appendBox(
+      Annotation.Box box, String note, Optional<Target> target, BeforeMove beforeMove)
+      throws IOException {
     var context = new LinkedHashMap<String, @Nullable Object>();
     context.put("box", boxMap(box));
     putTarget(context, target);
-    return append(site, note, context, beforeMove);
+    return append(note, context, beforeMove);
   }
 
   private static void putTarget(Map<String, @Nullable Object> context, Optional<Target> target) {
@@ -360,12 +453,11 @@ public final class Annotations {
     return map;
   }
 
-  private static NoteChange append(
-      Path site, String note, Map<String, @Nullable Object> context, BeforeMove beforeMove)
+  private NoteChange append(
+      String note, Map<String, @Nullable Object> context, BeforeMove beforeMove)
       throws IOException {
     var created = Instant.now().toString();
     return update(
-        site,
         current -> {
           long next = 1;
           while (current.entries().containsKey("a" + next)) next++;
@@ -398,11 +490,19 @@ public final class Annotations {
       Optional<Annotation.Box> box,
       String text)
       throws IOException {
+    return legacy(site).edit(original, at, box, text);
+  }
+
+  public NoteChange edit(
+      Annotation original,
+      Optional<Annotation.Position> at,
+      Optional<Annotation.Box> box,
+      String text)
+      throws IOException {
     if (at.isPresent() && box.isPresent()) {
       throw new IllegalArgumentException("Annotation cannot have both point and box");
     }
     return update(
-        site,
         current -> {
           var entry = requireEntry(current, original.id());
           var latest = annotation(entry);
@@ -458,14 +558,22 @@ public final class Annotations {
   /// Updates the latest status without replacing the text, coordinates or agent fields.
   public static NoteChange setStatus(Path site, Annotation original, Annotation.Status status)
       throws IOException {
-    return setStatus(site, original, status, NO_INTERLEAVING);
+    return legacy(site).setStatus(original, status, NO_INTERLEAVING);
   }
 
   static NoteChange setStatus(
       Path site, Annotation original, Annotation.Status status, BeforeMove beforeMove)
       throws IOException {
+    return legacy(site).setStatus(original, status, beforeMove);
+  }
+
+  public NoteChange setStatus(Annotation original, Annotation.Status status) throws IOException {
+    return setStatus(original, status, NO_INTERLEAVING);
+  }
+
+  private NoteChange setStatus(Annotation original, Annotation.Status status, BeforeMove beforeMove)
+      throws IOException {
     return update(
-        site,
         current -> {
           var entry = requireEntry(current, original.id());
           checkIdentity(original, annotation(entry));
@@ -477,8 +585,11 @@ public final class Annotations {
   }
 
   public static NoteChange remove(Path site, Annotation original) throws IOException {
+    return legacy(site).remove(original);
+  }
+
+  public NoteChange remove(Annotation original) throws IOException {
     return update(
-        site,
         current -> {
           var entry = requireEntry(current, original.id());
           if (!original.equals(annotation(entry))) throw changedNote(original.id());
@@ -515,7 +626,7 @@ public final class Annotations {
     }
   }
 
-  private static Change<NoteChange> changeEntry(
+  private Change<NoteChange> changeEntry(
       Data current,
       Map<String, @Nullable Object> before,
       Map<String, @Nullable Object> after,
@@ -528,7 +639,7 @@ public final class Annotations {
   }
 
   /// Replays a single affected entry against the latest file, never a whole-file snapshot.
-  public static final class NoteChange {
+  public final class NoteChange {
     private final Annotation note;
     private final int index;
     // Null before an appended note and after a removed one.
@@ -558,33 +669,35 @@ public final class Annotations {
     }
 
     public void replay(Path site, boolean redo) throws IOException {
+      if (!site.equals(layout.root())) throw changedNote(note.id());
+      replay(redo);
+    }
+
+    public void replay(boolean redo) throws IOException {
       var expected = redo ? before : after;
       var restored = redo ? after : before;
-      change(
-          site,
-          current -> {
-            var id = note.id();
-            var entries = current.entries();
-            var latest = entries.get(id);
-            if (expected == null) {
-              if (latest != null) throw changedNote(id);
-              insert(entries, Objects.requireNonNull(restored));
-            } else if (restored == null) {
-              if (!expected.equals(latest)) throw changedNote(id);
-              entries.remove(id);
-            } else {
-              if (latest == null
-                  || !sameValue(expected, latest, "created")
-                  || !sameValue(expected, latest, "proposal")) throw changedNote(id);
-              for (var field : fields)
-                if (!sameValue(expected, latest, field)) throw changedNote(id);
-              for (var field : fields) {
-                if (restored.containsKey(field)) latest.put(field, restored.get(field));
-                else latest.remove(field);
-              }
-            }
-            return true;
-          });
+      change(current -> {
+        var id = note.id();
+        var entries = current.entries();
+        var latest = entries.get(id);
+        if (expected == null) {
+          if (latest != null) throw changedNote(id);
+          insert(entries, Objects.requireNonNull(restored));
+        } else if (restored == null) {
+          if (!expected.equals(latest)) throw changedNote(id);
+          entries.remove(id);
+        } else {
+          if (latest == null
+              || !sameValue(expected, latest, "created")
+              || !sameValue(expected, latest, "proposal")) throw changedNote(id);
+          for (var field : fields) if (!sameValue(expected, latest, field)) throw changedNote(id);
+          for (var field : fields) {
+            if (restored.containsKey(field)) latest.put(field, restored.get(field));
+            else latest.remove(field);
+          }
+        }
+        return true;
+      });
     }
 
     private void insert(
@@ -613,8 +726,11 @@ public final class Annotations {
   /// file and member address together and keeping the text, point and status.
   public static NoteChange relink(Path site, Annotation original, Target target)
       throws IOException {
+    return legacy(site).relink(original, target);
+  }
+
+  public NoteChange relink(Annotation original, Target target) throws IOException {
     return update(
-        site,
         current -> {
           var entry = requireEntry(current, original.id());
           if (!original.equals(annotation(entry))) throw changedNote(original.id());
@@ -640,33 +756,39 @@ public final class Annotations {
 
   /// Records missing links only while their original association is still unchanged.
   public static void markLost(Path site, List<Annotation> missing) throws IOException {
-    mark(site, missing, LOST);
+    legacy(site).markLost(missing);
+  }
+
+  public void markLost(List<Annotation> missing) throws IOException {
+    mark(missing, LOST);
   }
 
   /// Records that a same-named element may have replaced the one each note was on, only while the
   /// note's association is still unchanged. The note keeps its element until the builder relinks.
   public static void markUncertain(Path site, List<Annotation> doubted) throws IOException {
-    mark(site, doubted, UNCERTAIN);
+    legacy(site).markUncertain(doubted);
   }
 
-  private static void mark(Path site, List<Annotation> notes, String flag) throws IOException {
+  public void markUncertain(List<Annotation> doubted) throws IOException {
+    mark(doubted, UNCERTAIN);
+  }
+
+  private void mark(List<Annotation> notes, String flag) throws IOException {
     if (notes.isEmpty()) return;
-    change(
-        site,
-        current -> {
-          boolean changed = false;
-          for (var original : notes) {
-            var entry = current.entries().get(original.id());
-            if (entry == null || Boolean.TRUE.equals(entry.get(flag))) continue;
-            var latest = annotation(entry);
-            if (latest.lostAssociation()
-                || original.element().isEmpty()
-                || !sameAssociation(original, latest)) continue;
-            entry.put(flag, true);
-            changed = true;
-          }
-          return changed;
-        });
+    change(current -> {
+      boolean changed = false;
+      for (var original : notes) {
+        var entry = current.entries().get(original.id());
+        if (entry == null || Boolean.TRUE.equals(entry.get(flag))) continue;
+        var latest = annotation(entry);
+        if (latest.lostAssociation()
+            || original.element().isEmpty()
+            || !sameAssociation(original, latest)) continue;
+        entry.put(flag, true);
+        changed = true;
+      }
+      return changed;
+    });
   }
 
   /// Whether `latest` is the same note on the same element as `original`. Edits to the text or the
@@ -693,8 +815,13 @@ public final class Annotations {
   public static List<String> renameElement(
       Path site, String declarationFile, String from, String to, @Nullable Collection<String> only)
       throws IOException {
+    return legacy(site).renameElement(declarationFile, from, to, only);
+  }
+
+  public List<String> renameElement(
+      String declarationFile, String from, String to, @Nullable Collection<String> only)
+      throws IOException {
     return update(
-        site,
         current -> {
           var moved = new ArrayList<String>();
           for (var note : current.annotations()) {
@@ -712,21 +839,23 @@ public final class Annotations {
 
   /// A review's comments end with it; general notes and comments for other proposals survive.
   public static void removeProposal(Path site, long checkpoint) throws IOException {
-    remove(site, note -> note.proposal().equals(Optional.of(checkpoint)));
+    legacy(site).removeProposal(checkpoint);
   }
 
-  private static void remove(Path site, Predicate<Annotation> predicate) throws IOException {
-    change(
-        site,
-        current -> {
-          boolean changed = false;
-          for (var note : current.annotations())
-            if (predicate.test(note)) {
-              current.entries().remove(note.id());
-              changed = true;
-            }
-          return changed;
-        });
+  public void removeProposal(long checkpoint) throws IOException {
+    remove(note -> note.proposal().equals(Optional.of(checkpoint)));
+  }
+
+  private void remove(Predicate<Annotation> predicate) throws IOException {
+    change(current -> {
+      boolean changed = false;
+      for (var note : current.annotations())
+        if (predicate.test(note)) {
+          current.entries().remove(note.id());
+          changed = true;
+        }
+      return changed;
+    });
   }
 
   private record Change<T extends @Nullable Object>(T result, boolean changed) {}
@@ -742,15 +871,21 @@ public final class Annotations {
     boolean apply(Data current) throws IOException;
   }
 
-  private static void change(Path site, Alteration alteration) throws IOException {
-    update(site, current -> new Change<>(true, alteration.apply(current)), NO_INTERLEAVING);
+  private void change(Alteration alteration) throws IOException {
+    update(current -> new Change<>(true, alteration.apply(current)), NO_INTERLEAVING);
   }
 
-  private static <T extends @Nullable Object> T update(
-      Path site, Edit<T> edit, BeforeMove beforeMove) throws IOException {
-    var file = file(site);
+  private <T extends @Nullable Object> T update(Edit<T> edit, BeforeMove beforeMove)
+      throws IOException {
+    checkPath();
+    return layout.restoring(() -> updateLocked(edit, beforeMove));
+  }
+
+  private <T extends @Nullable Object> T updateLocked(Edit<T> edit, BeforeMove beforeMove)
+      throws IOException {
+    var file = file();
     for (int attempt = 0; attempt < ATTEMPTS; attempt++) {
-      var baseline = disk(file);
+      var baseline = disk();
       var current =
           data(
               baseline.bytes() == null
@@ -761,19 +896,20 @@ public final class Annotations {
       var output = encode(current);
       // file() is always a name inside the site's folder.
       var folder = Objects.requireNonNull(file.getParent());
-      NewerWorld.requireOlderForm(site);
+      checkPath();
       Files.createDirectories(folder);
-      try {
-        Files.writeString(folder.resolve(".gitignore"), "*\n", StandardOpenOption.CREATE_NEW);
-      } catch (FileAlreadyExistsException exists) {
-        // An existing ignore file belongs to its writer.
-      }
+      if (layout.world() == null)
+        try {
+          Files.writeString(folder.resolve(".gitignore"), "*\n", StandardOpenOption.CREATE_NEW);
+        } catch (FileAlreadyExistsException exists) {
+          // An existing ignore file belongs to its writer.
+        }
       var temporary = Files.createTempFile(folder, ".annotations-", ".tmp");
       try {
         Files.writeString(temporary, output, StandardCharsets.UTF_8);
         DurableFiles.force(temporary);
         beforeMove.run();
-        var latest = disk(file);
+        var latest = disk();
         if (!baseline.same(latest)) continue;
         // Like StudioDocument, the final read and atomic move are not a filesystem CAS.
         DurableFiles.replace(temporary, file);
@@ -797,15 +933,44 @@ public final class Annotations {
     }
   }
 
-  private static Disk disk(Path file) throws IOException {
+  private void checkPath() throws IOException {
+    layout.checkLayout();
+    var world = layout.world();
+    if (world != null) {
+      var header = Path.of(world.assembly(), "assembly.ae");
+      world.checkAssemblyFile(header);
+      for (var path : List.of(Path.of("world.ae"), header)) {
+        var entry = SitePath.observe(layout.root(), path);
+        if (entry == null || !entry.attributes().isRegularFile())
+          throw new IOException("Missing world header: " + path);
+      }
+    }
+    for (int i = 1; i <= relative.getNameCount(); i++) {
+      var path = relative.subpath(0, i);
+      var entry = SitePath.observe(layout.root(), path);
+      if (entry == null) return;
+      if (!SiteFiles.spelled(layout.root(), SitePath.slashed(path)))
+        throw new IOException("Wrong spelling of annotation path: " + path);
+      if (path.equals(relative)) {
+        if (!entry.attributes().isRegularFile()) throw new IOException("Expected a file: " + path);
+        SitePath.requireSingleLink(file(), path);
+      }
+    }
+  }
+
+  private Disk disk() throws IOException {
+    var file = file();
     for (int attempt = 0; attempt < ATTEMPTS; attempt++) {
+      checkPath();
       try {
         var before = Files.getLastModifiedTime(file);
         var bytes = Files.readAllBytes(file);
         var after = Files.getLastModifiedTime(file);
+        checkPath();
         if (before.equals(after)) return new Disk(bytes, after);
       } catch (NoSuchFileException missing) {
-        if (!Files.exists(file)) return new Disk(null, null);
+        checkPath();
+        if (Files.notExists(file, LinkOption.NOFOLLOW_LINKS)) return new Disk(null, null);
       }
     }
     throw new IOException("Annotations kept changing while reading.");

@@ -73,7 +73,6 @@ import org.assemblyengine.studio.lsp.DesignState;
 import org.assemblyengine.studio.lsp.LanguageContext;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.LanguageServerSession;
-import org.assemblyengine.studio.proposal.Annotations;
 import org.assemblyengine.studio.schematic.SchematicView;
 import org.assemblyengine.studio.serve.JobClient;
 import org.assemblyengine.studio.serve.Point;
@@ -1655,7 +1654,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     editor.onElementRename(panel::renaming);
     panel.onHistory((name, replay) ->
         editor.rememberHistory(
-            name, List.of(Annotations.file(Path.of(""))), replay, () -> {}, null));
+            name, List.of(site.root().relativize(panel.file())), replay, () -> {}, null));
     return panel;
   }
 
@@ -2025,7 +2024,8 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
             editor::currentFile,
             view3d::camera,
             findings::listed,
-            inputs::used);
+            inputs::used,
+            annotations.file());
     var panel =
         new AgentPanel(
             mode == WorkspaceToolbar.Mode.RECORDED_DEMO,

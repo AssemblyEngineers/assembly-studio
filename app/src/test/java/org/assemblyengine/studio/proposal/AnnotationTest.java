@@ -1,5 +1,6 @@
 package org.assemblyengine.studio.proposal;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -13,10 +14,13 @@ import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.assemblyengine.studio.ConvertedWorld;
+import org.assemblyengine.studio.EarthworksSite;
 import org.assemblyengine.studio.TreeSnapshot;
+import org.assemblyengine.studio.artifacts.WorldFormat;
 import org.assemblyengine.studio.contracts.DiskOrder;
 import org.assemblyengine.studio.contracts.NewerWorld;
 import org.assemblyengine.studio.json.Json;
+import org.assemblyengine.studio.lsp.WorldServeFixture;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -589,5 +593,67 @@ class AnnotationTest {
     assertThrows(NewerWorld.Refused.class, () -> Annotations.remove(site, note));
 
     assertEquals(before, TreeSnapshot.of(site));
+  }
+
+  @Test
+  void worldNotesRefuseLinksAndLayoutChangesEvenForUndo() throws Exception {
+    site = site.toRealPath();
+    var format = site.resolve(WorldFormat.FORMAT);
+    Files.createDirectories(format.getParent());
+    Files.writeString(format, WorldFormat.newDeclaration("hall", "bay"));
+    Files.writeString(site.resolve("world.ae"), "world hall {}");
+    Files.createDirectory(site.resolve("bay"));
+    Files.writeString(site.resolve("bay/assembly.ae"), "assembly bay {}");
+    var notes = new Annotations(site, WorldFormat.read(site, "hall", "bay"));
+    var saved = notes.appendAt(new Annotation.Position(1, 2, 3), "Check it", Optional.empty());
+    assertEquals(List.of(saved.note()), notes.read());
+    assertFalse(Files.exists(Annotations.file(site)));
+    var external = site.resolve("external");
+    Files.move(notes.file(), external);
+    Files.createSymbolicLink(notes.file(), external);
+    assertThrows(IOException.class, notes::read);
+    assertThrows(IOException.class, () -> saved.replay(false));
+    Files.delete(notes.file());
+    Files.createLink(notes.file(), external);
+    assertThrows(IOException.class, notes::read);
+    assertThrows(IOException.class, () -> saved.replay(false));
+    Files.delete(notes.file());
+    Files.move(external, notes.file());
+    Files.writeString(format, WorldFormat.newDeclaration("other", "bay"));
+    assertThrows(IOException.class, notes::read);
+    assertThrows(IOException.class, () -> saved.replay(false));
+    assertEquals(List.of(saved.note()), Annotations.parse(Files.readString(notes.file())));
+  }
+
+  @Test
+  void conversionPreservesOriginalNoteBytesAndUndoRefusesChangedNotes() throws Exception {
+    var fixture =
+        EarthworksSite.copyTo(
+            site.resolve("original"), EarthworksSite.Contents.SAVED_WITHOUT_STUDIO_STATE);
+    var root = fixture.site();
+    var original = Annotations.file(root);
+    var note =
+        Annotations.appendAt(
+                root, new Annotation.Position(6, -60, 7), "Check the edge", Optional.empty())
+            .note();
+    var bytes = Files.readAllBytes(original);
+    var projected = root.resolve(".ae-world/studio/bay/studio/annotations.json");
+    WorldServeFixture.convert(fixture.engine(), root);
+    assertArrayEquals(bytes, Files.readAllBytes(projected));
+    assertFalse(Files.exists(original));
+    var restored = WorldServeFixture.undo(fixture.engine(), root);
+    assertEquals("restored", restored.report().orElseThrow().status());
+    assertArrayEquals(bytes, Files.readAllBytes(original));
+
+    WorldServeFixture.convert(fixture.engine(), root);
+    var notes = new Annotations(root, WorldServeFixture.scope(fixture.engine(), root).world());
+    assertEquals(projected, notes.file());
+    assertEquals(List.of(note), notes.read());
+    notes.edit(note, note.at(), note.box(), "Recheck the edge");
+    var edited = Files.readAllBytes(projected);
+    var refused = WorldServeFixture.undo(fixture.engine(), root);
+    assertFalse(refused.refusals().isEmpty(), refused.toString());
+    assertArrayEquals(edited, Files.readAllBytes(projected));
+    assertFalse(Files.exists(original));
   }
 }

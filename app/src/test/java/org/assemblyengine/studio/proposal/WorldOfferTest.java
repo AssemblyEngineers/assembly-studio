@@ -118,6 +118,8 @@ class WorldOfferTest implements SolverAcceptance.Host {
     solution = site.resolve("bay/data/solved/front.shape");
     pending = site.resolve(".ae-world/solver-store-accept.pending");
     Files.createDirectories(site.resolve("bay"));
+    Files.writeString(site.resolve("world.ae"), "world hall {\n  language = 1\n}\n");
+    Files.writeString(site.resolve("bay/assembly.ae"), "assembly bay {\n}\n");
     Files.writeString(site.resolve("bay/front.ae"), "{}");
     Files.writeString(site.resolve(files.get(1)), "{}");
     Files.writeString(site.resolve(files.get(2)), "{}");
@@ -666,6 +668,8 @@ class WorldOfferTest implements SolverAcceptance.Host {
     var design = site.resolve("data/stores/part.ae");
     Files.createDirectories(store.getParent());
     Files.createDirectories(design.getParent());
+    Files.writeString(site.resolve("world.ae"), "world hall {\n  language = 1\n}\n");
+    Files.writeString(site.resolve("data/assembly.ae"), "assembly data {\n}\n");
     Files.writeString(store, "before");
     Files.writeString(design, "before");
     var agent = Proposal.open(site.resolve("history"), assembly);

@@ -34,6 +34,15 @@ public final class WorldServeFixture {
     return root;
   }
 
+  public static WorldConversion.Outcome undo(Path executable, Path site) throws IOException {
+    var conversion =
+        new WorldConversion(
+            Engine.of(executable), site.toRealPath(), new MutationRuns(), new DisposableSite());
+    try (var review = conversion.undo()) {
+      return review.confirm();
+    }
+  }
+
   /// A newly copied fixture has no open editors, pending commands or saved preferences.
   private static final class DisposableSite implements WorldConversion.Session {
     @Override

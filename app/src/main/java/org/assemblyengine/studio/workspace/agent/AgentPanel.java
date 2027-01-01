@@ -249,7 +249,10 @@ public final class AgentPanel extends ToolWindow implements AutoCloseable, Agent
         AgentClient::start,
         proposals);
     this.world = world;
-    if (world != null) header.showWorld(world.world(), world.assembly());
+    if (world != null) {
+      draft.world(world);
+      header.showWorld(world.world(), world.assembly());
+    }
     engine(engine);
     // Without preferences Studio can't say where the servers files are, so no session starts.
     secrets(() -> AgentPolicy.secrets(Objects.requireNonNull(preferences)));

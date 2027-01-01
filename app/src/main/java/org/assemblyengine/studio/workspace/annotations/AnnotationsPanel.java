@@ -133,7 +133,8 @@ public final class AnnotationsPanel extends StudioPanel implements AutoCloseable
   private Consumer<DialogScaffold> addPrompt = form -> form.showModal(this, "Add annotation");
   private Supplier<Optional<Annotations.Target>> selection = Optional::empty;
   private Supplier<Optional<List<LanguageServer.Element>>> settledDesign = Optional::empty;
-  private final NoteLinks links = new NoteLinks();
+  private final NoteLinks links;
+  private final Annotations storage;
   private Annotations.Notes recorded = new Annotations.Notes(List.of(), Map.of());
   private Function<ShapeId, Optional<ElementShapes.Shape>> addressedShape =
       part -> Optional.empty();
@@ -158,6 +159,9 @@ public final class AnnotationsPanel extends StudioPanel implements AutoCloseable
       DemoSite site, AnnotationLayer layer, View3dPane scene, ActionContext actions) {
     super(new BorderLayout());
     this.site = site;
+    var world = site.world().map(inspection -> inspection.format()).orElse(null);
+    storage = new Annotations(site.root(), world);
+    links = new NoteLinks(world);
     this.layer = layer;
     this.scene = scene;
     this.actions = actions;
@@ -387,6 +391,10 @@ public final class AnnotationsPanel extends StudioPanel implements AutoCloseable
     elementsChanged();
   }
 
+  public Path file() {
+    return storage.file();
+  }
+
   public void elementsChanged() {
     rememberLinks();
     list.repaint();
@@ -429,7 +437,12 @@ public final class AnnotationsPanel extends StudioPanel implements AutoCloseable
     var target = note.addressLabel() + note.file().map(file -> " · " + file).orElse("");
     return switch (link(note)) {
       case NoteLink.General general -> "";
-      case NoteLink.Linked linked -> target;
+      case NoteLink.Linked linked -> {
+        var element = linked.element();
+        if (note.element().equals(Optional.of(element.name()))) yield target;
+        var label = note.memberAddress().map(part -> " › " + part.label()).orElse("");
+        yield element.name() + label + " · " + element.path();
+      }
       case NoteLink.Unsettled unsettled -> target;
       case NoteLink.Missing missing -> "Was on " + target + ". Link it to an element again.";
       case NoteLink.Uncertain uncertain ->
@@ -458,6 +471,7 @@ public final class AnnotationsPanel extends StudioPanel implements AutoCloseable
     if (observed.containsKey(note.id())) return;
     var link = links.judge(note, recorded.link(note.id()), settledDesign.get());
     if ((link instanceof NoteLink.Missing || link instanceof NoteLink.Uncertain)
+        && links.needsRecording(link)
         && !recordedState(note, link)) observed.put(note.id(), new Observed(note, link));
   }
 
@@ -477,8 +491,8 @@ public final class AnnotationsPanel extends StudioPanel implements AutoCloseable
   private void persistLinks(List<Observed> pending) {
     var ids = pending.stream().map(seen -> seen.note().id()).toList();
     try {
-      Annotations.markLost(site.root(), notesWith(pending, NoteLink.Missing.class));
-      Annotations.markUncertain(site.root(), notesWith(pending, NoteLink.Uncertain.class));
+      storage.markLost(notesWith(pending, NoteLink.Missing.class));
+      storage.markUncertain(notesWith(pending, NoteLink.Uncertain.class));
       // Publish the refreshed notes before releasing the in-flight IDs on the event thread.
       load(null);
     } catch (IOException failure) {
@@ -587,11 +601,11 @@ public final class AnnotationsPanel extends StudioPanel implements AutoCloseable
         var target = actionTarget();
         if (target == null) yield "Select an annotation first.";
         if (savingLinks.contains(target.id())) yield "Wait for the annotation to be saved.";
-        var place = selection.get();
+        var place = selectedTarget();
         if (place.isEmpty()) yield "Select the element to link the annotation to.";
         var link = link(target);
         boolean doubted = link instanceof NoteLink.Missing || link instanceof NoteLink.Uncertain;
-        if (!doubted && sameTarget(target, place.get()))
+        if (!doubted && sameTarget(target, place.get(), link))
           yield "The annotation is already on " + place.get().element() + ".";
         yield null;
       }
@@ -599,13 +613,25 @@ public final class AnnotationsPanel extends StudioPanel implements AutoCloseable
     };
   }
 
+  private static boolean sameTarget(Annotation note, Annotations.Target target, NoteLink link) {
+    if (!(link instanceof NoteLink.Linked linked)) return sameTarget(note, target);
+    var element = linked.element();
+    return element.name().equals(target.element())
+        && target.file().equals(Optional.of(element.path()))
+        && samePart(note, target);
+  }
+
   static boolean sameTarget(Annotation note, Annotations.Target target) {
     return note.element().equals(Optional.of(target.element()))
         && note.file().equals(target.file())
-        && (target.part().isEmpty()
-            || note.memberAddress()
-                .map(Annotation.MemberAddress::part)
-                .equals(target.part().map(Annotation.MemberAddress::part)));
+        && samePart(note, target);
+  }
+
+  private static boolean samePart(Annotation note, Annotations.Target target) {
+    return target.part().isEmpty()
+        || note.memberAddress()
+            .map(Annotation.MemberAddress::part)
+            .equals(target.part().map(Annotation.MemberAddress::part));
   }
 
   public void run(String id) {
@@ -639,16 +665,14 @@ public final class AnnotationsPanel extends StudioPanel implements AutoCloseable
       }
       case "annotations.relink" -> {
         var target = Objects.requireNonNull(actionTarget());
-        var place = selection.get().orElseThrow();
+        var place = selectedTarget().orElseThrow();
         links.relinked(target.id());
         perform(
-            id,
-            "Annotation linked to " + place.label() + ".",
-            () -> Annotations.relink(site.root(), target, place));
+            id, "Annotation linked to " + place.label() + ".", () -> storage.relink(target, place));
       }
       case "annotations.remove" -> {
         var target = Objects.requireNonNull(actionTarget());
-        perform(id, "Annotation removed.", () -> Annotations.remove(site.root(), target));
+        perform(id, "Annotation removed.", () -> storage.remove(target));
       }
       case "annotations.mark-done", "annotations.reopen" -> {
         var target = Objects.requireNonNull(actionTarget());
@@ -657,8 +681,7 @@ public final class AnnotationsPanel extends StudioPanel implements AutoCloseable
             id,
             done ? "Annotation marked done." : "Annotation reopened.",
             () ->
-                Annotations.setStatus(
-                    site.root(), target, done ? Annotation.Status.DONE : Annotation.Status.OPEN));
+                storage.setStatus(target, done ? Annotation.Status.DONE : Annotation.Status.OPEN));
       }
       default -> throw new IllegalArgumentException("Unknown annotation action: " + id);
     }
@@ -694,22 +717,28 @@ public final class AnnotationsPanel extends StudioPanel implements AutoCloseable
     }
   }
 
+  private Optional<Annotations.Target> selectedTarget() {
+    return links.target(selection.get(), settledDesign.get());
+  }
+
   private Optional<Annotations.Target> targetForCanvas(Optional<String> pickedElement) {
     if (pickedElement.isEmpty()) return Optional.empty();
     var name = pickedElement.get();
-    var current = selection.get();
+    var current = selectedTarget();
     if (current.isPresent() && current.get().element().equals(name)) return current;
     var match =
         settledDesign
             .get()
             .flatMap(elements ->
                 elements.stream().filter(element -> element.name().equals(name)).findFirst());
-    return Optional.of(
-        new Annotations.Target(
-            name,
-            match.map(LanguageServer.Element::path),
-            Optional.empty(),
-            match.map(LanguageServer.Element::kind)));
+    return links.target(
+        Optional.of(
+            new Annotations.Target(
+                name,
+                match.map(LanguageServer.Element::path),
+                Optional.empty(),
+                match.map(LanguageServer.Element::kind))),
+        settledDesign.get());
   }
 
   private final class CanvasHost implements AnnotationCanvas.Host {
@@ -791,9 +820,7 @@ public final class AnnotationsPanel extends StudioPanel implements AutoCloseable
         Optional<Annotation.Box> box,
         String note) {
       return change(
-          "Edit annotation",
-          "Annotation updated.",
-          () -> Annotations.edit(site.root(), original, at, box, note));
+          "Edit annotation", "Annotation updated.", () -> storage.edit(original, at, box, note));
     }
 
     @Override
@@ -803,9 +830,7 @@ public final class AnnotationsPanel extends StudioPanel implements AutoCloseable
       perform(
           id,
           done ? "Annotation marked done." : "Annotation reopened.",
-          () ->
-              Annotations.setStatus(
-                  site.root(), note, done ? Annotation.Status.DONE : Annotation.Status.OPEN));
+          () -> storage.setStatus(note, done ? Annotation.Status.DONE : Annotation.Status.OPEN));
     }
 
     @Override
@@ -815,8 +840,7 @@ public final class AnnotationsPanel extends StudioPanel implements AutoCloseable
 
     @Override
     public void remove(Annotation note) {
-      perform(
-          "annotations.remove", "Annotation removed.", () -> Annotations.remove(site.root(), note));
+      perform("annotations.remove", "Annotation removed.", () -> storage.remove(note));
     }
 
     @Override
@@ -827,7 +851,7 @@ public final class AnnotationsPanel extends StudioPanel implements AutoCloseable
 
   DialogScaffold addForm(JTextArea note) {
     // Keep the address and the starting coordinates together for the lifetime of the draft.
-    var place = selection.get();
+    var place = selectedTarget();
     var part = place.flatMap(Annotations.Target::part).map(Annotation.MemberAddress::part);
     var shape = part.flatMap(addressedShape);
     if (shape.filter(ElementShapes.Shape::horizontalPath).isPresent())
@@ -970,7 +994,7 @@ public final class AnnotationsPanel extends StudioPanel implements AutoCloseable
     return change(
         "Edit annotation",
         "Annotation updated.",
-        () -> Annotations.edit(site.root(), original, draft.position(), draft.box(), text));
+        () -> storage.edit(original, draft.position(), draft.box(), text));
   }
 
   public static String copyText(Annotation note) {
@@ -985,28 +1009,22 @@ public final class AnnotationsPanel extends StudioPanel implements AutoCloseable
   }
 
   CompletableFuture<Annotation> addAt(Annotation.Position at, String note) {
-    return addAt(at, note, selection.get());
+    return addAt(at, note, selectedTarget());
   }
 
   CompletableFuture<Annotation> addBox(Annotation.Box box, String note) {
-    return addBox(box, note, selection.get());
+    return addBox(box, note, selectedTarget());
   }
 
   private CompletableFuture<Annotation> addAt(
       Annotation.Position at, String note, Optional<Annotations.Target> place) {
-    return change(
-            "Add annotation",
-            "Annotation added.",
-            () -> Annotations.appendAt(site.root(), at, note, place))
+    return change("Add annotation", "Annotation added.", () -> storage.appendAt(at, note, place))
         .thenApply(Annotations.NoteChange::note);
   }
 
   private CompletableFuture<Annotation> addBox(
       Annotation.Box box, String note, Optional<Annotations.Target> place) {
-    return change(
-            "Add annotation",
-            "Annotation added.",
-            () -> Annotations.appendBox(site.root(), box, note, place))
+    return change("Add annotation", "Annotation added.", () -> storage.appendBox(box, note, place))
         .thenApply(Annotations.NoteChange::note);
   }
 
@@ -1020,7 +1038,7 @@ public final class AnnotationsPanel extends StudioPanel implements AutoCloseable
                 (redo, discard, complete) ->
                     write(
                             () -> {
-                              change.replay(site.root(), redo);
+                              change.replay(redo);
                               return null;
                             })
                         .whenComplete((saved, failure) ->
@@ -1135,7 +1153,7 @@ public final class AnnotationsPanel extends StudioPanel implements AutoCloseable
                 .resolve("annotations")
                 .resolve(site.name() + ".json");
         read = Annotations.parseNotes(Files.readString(recording));
-      } else read = Annotations.readNotes(site.root());
+      } else read = storage.readNotes();
       var next = read.annotations();
       SwingUtilities.invokeLater(() -> {
         if (!closed) {
@@ -1167,7 +1185,7 @@ public final class AnnotationsPanel extends StudioPanel implements AutoCloseable
           loading = false;
           emptyTitle.setText("Studio couldn’t read annotations");
           empty.setText("Check the annotations file.");
-          empty.setToolTipText(Annotations.file(site.root()).toString());
+          empty.setToolTipText(storage.file().toString());
           emptyAction = "annotations.refresh";
           emptyFix.setText("Retry");
           cards.show(content, "empty");
