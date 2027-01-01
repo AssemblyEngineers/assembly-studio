@@ -22,7 +22,6 @@ import org.assemblyengine.studio.actions.EngineChoice;
 import org.assemblyengine.studio.actions.SettingsDialog;
 import org.assemblyengine.studio.cli.Engine;
 import org.assemblyengine.studio.cli.EngineCheck;
-import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.lsp.LanguageContext;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.LanguageServerSession;
@@ -59,7 +58,7 @@ class AccessibilityTreeTest {
   void theWorkspaceOfARealEngineSaysNothingFromAHiddenComponent() throws Exception {
     var fixture = EarthworksSite.copyTo(temporary.resolve("earthworks"));
     var site = fixture.site();
-    var model = DemoSite.openLocal(site);
+    var model = EarthworksWorkspaceFixture.world(fixture);
     var preferences = fixture.preferences(temporary.resolve("earthworks-state"));
     var engine = (LanguageServerSession) model.lsp();
     var view =
@@ -72,7 +71,8 @@ class AccessibilityTreeTest {
       WorkspaceTestSupport.awaitLoaded(view);
       assertSilent("workspace while the engine starts", view);
       edt(view::extensionSession).ready().get(15, TimeUnit.SECONDS);
-      SwingUtilities.invokeAndWait(() -> view.editorPanel().open(Path.of("grade.ae"), 1, 1));
+      SwingUtilities.invokeAndWait(
+          () -> view.editorPanel().open(EarthworksWorkspaceFixture.WORLD_DESIGN, 1, 1));
       long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(60);
       while (engine.state() != LanguageServer.State.READY
           && engine.state() != LanguageServer.State.PAUSED) {
@@ -83,16 +83,16 @@ class AccessibilityTreeTest {
       }
       engine
           .setContext(
-              LanguageContext.Change.select(selector(site.resolve(".ae/snapshots"))),
-              LanguageContext.Change.select(selector(site.resolve(".ae/registry"))))
+              LanguageContext.Change.select(selector(site.resolve(".ae-world/snapshots"))),
+              LanguageContext.Change.select(selector(site.resolve(".ae-world/registry"))))
           .get(60, TimeUnit.SECONDS);
-      while (engine.elements().stream().noneMatch(element -> element.name().equals("grade"))) {
+      while (engine.elements().stream().noneMatch(element -> element.name().equals("bay.grade"))) {
         assertTrue(
             System.nanoTime() < deadline,
             "The engine did not publish grade: " + engine.diagnostics());
         Thread.sleep(50);
       }
-      SwingUtilities.invokeAndWait(() -> view.reveal("grade"));
+      SwingUtilities.invokeAndWait(() -> view.reveal("bay.grade"));
       Thread.sleep(500);
       assertSilent("workspace with a real engine", view);
     } finally {

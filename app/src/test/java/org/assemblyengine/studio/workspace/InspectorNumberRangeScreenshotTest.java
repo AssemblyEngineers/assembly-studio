@@ -24,7 +24,6 @@ import javax.swing.JLabel;
 import javax.swing.JScrollPane;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.WorkspaceTestSupport;
-import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.lsp.EngineWaits;
 import org.assemblyengine.studio.lsp.LanguageServerSession;
 import org.assemblyengine.studio.serve.MemberType;
@@ -48,19 +47,21 @@ final class InspectorNumberRangeScreenshotTest {
   @EnumSource(Theme.class)
   void landformAtMinimumDockWidth(Theme theme) throws Exception {
     var fixture = EarthworksWorkspaceFixture.copy(temporary);
-    var model = DemoSite.openLocal(fixture.site());
+    var model = fixture.world();
     var view = fixture.open(theme, model);
     try {
       WorkspaceTestSupport.awaitLoaded(view);
       onEdt(view::extensionSession).ready().get(15, SECONDS);
       assertEquals(1, onEdt(() -> view.extensionSession().loadedModules().size()));
       SwingUtilities.invokeAndWait(
-          () -> view.editorPanel().open(EarthworksWorkspaceFixture.DESIGN, 1, 1));
+          () -> view.editorPanel().open(EarthworksWorkspaceFixture.WORLD_DESIGN, 1, 1));
       var engine = (LanguageServerSession) model.lsp();
-      fixture.selectStoredInputs(engine);
+      fixture.selectWorldInputs(engine);
       EngineWaits.await(
-          engine, () -> engine.elements().stream().anyMatch(e -> e.name().equals("berm")), "berm");
-      SwingUtilities.invokeAndWait(() -> view.reveal("berm"));
+          engine,
+          () -> engine.elements().stream().anyMatch(e -> e.name().equals("bay.berm")),
+          "bay.berm");
+      SwingUtilities.invokeAndWait(() -> view.reveal("bay.berm"));
       var inspector = view.elementInspector();
       awaitState(() -> named(inspector, "field-height") != null, "the landform height", 30);
       ReviewScreenshotTest.shoot(
@@ -82,7 +83,7 @@ final class InspectorNumberRangeScreenshotTest {
     var selected = inspector.currentMembers();
     assertNotNull(selected);
     var reply = selected.members();
-    assertEquals("berm", reply.element().name());
+    assertEquals("bay.berm", reply.element().name());
     var member =
         reply.members().stream().filter(m -> m.name().equals("points")).findFirst().orElseThrow();
     assertEquals(MemberType.POSITIONS, member.type());

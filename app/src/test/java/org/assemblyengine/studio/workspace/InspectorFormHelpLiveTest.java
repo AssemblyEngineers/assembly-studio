@@ -29,7 +29,6 @@ import javax.swing.JViewport;
 import javax.swing.SwingUtilities;
 import javax.swing.text.BadLocationException;
 import org.assemblyengine.studio.WorkspaceTestSupport;
-import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.lsp.LanguageServerSession;
 import org.assemblyengine.studio.serve.WorkspaceClient;
 import org.assemblyengine.studio.shapes.ElementShapes.ShapeId;
@@ -59,14 +58,14 @@ final class InspectorFormHelpLiveTest {
     var fixture = EarthworksWorkspaceFixture.copy(temporary);
     var settings = fixture.site().resolve("settings.ae");
     Files.writeString(settings, "settings earthworks {\n  cut_slope = 1/2\n}\n");
-    var model = DemoSite.openLocal(fixture.site());
+    var model = fixture.world();
     var engine = (LanguageServerSession) model.lsp();
     var view = fixture.open(theme, model);
     try {
       openLandform(fixture, engine, view);
       checkLandform(view, theme);
       editRecord(view, theme);
-      editSiteSetting(view, theme, settings);
+      editAssemblySetting(view, theme, fixture.site().resolve("bay/settings.ae"));
     } finally {
       SwingUtilities.invokeAndWait(view::dispose);
     }
@@ -154,7 +153,7 @@ final class InspectorFormHelpLiveTest {
 
   private static void editRecord(WorkspaceView view, Theme theme) throws Exception {
     var inspector = view.elementInspector();
-    SwingUtilities.invokeAndWait(() -> view.reveal("grade"));
+    SwingUtilities.invokeAndWait(() -> view.reveal("bay.grade"));
     awaitState(
         () ->
             editable(inspector, PAD_LEVEL)
@@ -195,11 +194,11 @@ final class InspectorFormHelpLiveTest {
         "the pad level edit in grade.ae");
   }
 
-  private static void editSiteSetting(WorkspaceView view, Theme theme, Path settings)
+  private static void editAssemblySetting(WorkspaceView view, Theme theme, Path settings)
       throws Exception {
     var inspector = view.elementInspector();
     var tabs = onEdt(() -> assertInstanceOf(JTabbedPane.class, named(inspector, "inspectorTabs")));
-    SwingUtilities.invokeAndWait(() -> tabs.setSelectedIndex(tabs.indexOfTab("Site settings")));
+    SwingUtilities.invokeAndWait(() -> tabs.setSelectedIndex(tabs.indexOfTab("Assembly settings")));
     var site = onEdt(tabs::getSelectedComponent);
     awaitState(() -> editable(site, CUT_SLOPE), "the editable site cut slope");
     var slope = onEdt(() -> field(site, CUT_SLOPE));
@@ -209,7 +208,7 @@ final class InspectorFormHelpLiveTest {
         view,
         COMPACT,
         () -> {
-          // Site settings has no help footer, so a description lives in the field's tooltip and
+          // Assembly settings has no help footer, so a description lives in the field's tooltip and
           // accessible description rather than under its row.
           assertNull(named(site, "description-cut_slope"));
           slope.scrollRectToVisible(new Rectangle(slope.getSize()));
@@ -236,12 +235,12 @@ final class InspectorFormHelpLiveTest {
       throws Exception {
     WorkspaceTestSupport.awaitLoaded(view);
     onEdt(view::extensionSession).ready().get(15, TimeUnit.SECONDS);
-    fixture.selectStoredInputs(engine);
-    EarthworksWorkspaceFixture.awaitGrade(engine, 60);
+    fixture.selectWorldInputs(engine);
+    EarthworksWorkspaceFixture.awaitWorldGrade(engine, 60);
     SwingUtilities.invokeAndWait(() -> {
       view.setSize(NORMAL);
       view.dockHost().showPane("inspector");
-      view.reveal("berm");
+      view.reveal("bay.berm");
       view.view3dPane().setMode(ViewMode.PLAN);
     });
     awaitState(() -> named(view.elementInspector(), FIRST_X) != null, "the landform point fields");
