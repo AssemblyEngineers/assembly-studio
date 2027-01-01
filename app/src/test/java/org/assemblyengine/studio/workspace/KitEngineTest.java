@@ -20,6 +20,7 @@ import org.assemblyengine.studio.cli.MutationRuns;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.kits.KitEditor;
 import org.assemblyengine.studio.lsp.LanguageServer;
+import org.assemblyengine.studio.lsp.WorldServeFixture;
 import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
@@ -28,7 +29,7 @@ import org.junit.jupiter.api.io.TempDir;
 
 /// The kit editor over the pinned engine, in a site with no extension.
 class KitEngineTest {
-  private static final Path KIT = Path.of("data/kits/wall.aekit");
+  private static final Path KIT = Path.of("bay/data/kits/wall.aekit");
 
   // A part before the sections, the kit block after them and its members out of canonical order.
   // Painting must keep all of it, the comments and the tabs included.
@@ -149,7 +150,7 @@ class KitEngineTest {
     }
   }
 
-  /// A window on the kit with its grid open from the Site tree.
+  /// A window on the kit with its grid open from the World tree.
   private Opened openGrid() throws Exception {
     var ae = TestEngine.runtime().resolve("ae");
     assumeTrue(Files.isExecutable(ae), "pinned runtime not present at " + ae);
@@ -163,12 +164,15 @@ class KitEngineTest {
           bounds = { min = [0, 0, 0] max = [15, 15, 15] }
         }
         """);
-    Files.createDirectories(root.resolve(KIT).getParent());
-    Files.writeString(root.resolve(KIT), TEXT);
+    var original = root.resolve(Path.of("bay").relativize(KIT));
+    Files.createDirectories(original.getParent());
+    Files.writeString(original, TEXT);
+    Files.writeString(root.resolve("ae.lock"), "{\"components\":{},\"libraries\":{}}\n");
+    WorldServeFixture.convert(ae, root);
     var preferences = new StudioPreferences(temporary.resolve("state/preferences.properties"));
     preferences.setEnginePath(ae);
     preferences.setSiteTrust(root, true);
-    var site = DemoSite.openLocal(root);
+    var site = DemoSite.openWorld(WorldServeFixture.scope(ae, root).inspection());
     var view =
         edt(() -> {
           StudioTheme.install(Theme.DARK);
@@ -181,7 +185,7 @@ class KitEngineTest {
     var opened = new Opened(view, root);
     try {
       awaitState(() -> site.lsp().state() == LanguageServer.State.READY, "the engine", 60);
-      awaitState(() -> selectKit(siteTree(view)), "the kit's row in the Site tree", 30);
+      awaitState(() -> selectKit(siteTree(view)), "the kit's row in the World tree", 30);
       edt(() -> {
         view.run("file.open-design");
         return null;
@@ -208,7 +212,7 @@ class KitEngineTest {
 
   private static JTree siteTree(Component component) {
     if (component instanceof JTree tree
-        && "Site tree".equals(tree.getAccessibleContext().getAccessibleName())) return tree;
+        && "World tree".equals(tree.getAccessibleContext().getAccessibleName())) return tree;
     if (component instanceof Container container)
       for (var child : container.getComponents()) {
         var found = siteTree(child);
