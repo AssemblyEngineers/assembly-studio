@@ -20,6 +20,9 @@ io.github.andrewauclair:modern-docking-ui:1.4.9
 # natives are extra jars of the same two modules, so the coordinates are the same.
 org.lwjgl:lwjgl:3.4.3
 org.lwjgl:lwjgl-opengl:3.4.3
+# Logging interface, the same version as the Engine's. Studio's copy of the Engine's file writer
+# stands behind it.
+org.slf4j:slf4j-api:2.0.20
 # Test framework and its transitives.
 org.junit:junit-bom:6.1.3
 org.junit.jupiter:junit-jupiter:6.1.3

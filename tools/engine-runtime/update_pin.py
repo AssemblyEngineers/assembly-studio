@@ -3,6 +3,7 @@
 
 import argparse
 import difflib
+import io
 import json
 import os
 import re
@@ -13,10 +14,11 @@ import tarfile
 from pathlib import Path
 
 import build
+import logging_copy
 
 TOOLS = Path("tools/engine-runtime")
 SCHEMAS = Path("contracts/engine/schemas")
-SOURCE_PIN = TOOLS / "runtime-revision"
+SOURCE_PIN = logging_copy.SOURCE_PIN
 SCHEMA_PIN = SCHEMAS / "ENGINE-REVISION.txt"
 FIXTURE_PIN = Path("fixtures/test-extension/runtime.json")
 
@@ -137,6 +139,37 @@ def candidate_updates(studio, repo, revision, runtime, work, original):
     }
 
 
+def logging_updates(studio, repo, revision):
+    """The text before and after of every file of the logging copy. None means there is no file."""
+    copies = logging_copy.copied_files(repo, revision)
+    after = {path: content.decode("utf-8") for path, content in copies.items()}
+    after[logging_copy.DIGESTS] = logging_copy.digest_list(revision, copies)
+    before = {path: content.decode("utf-8")
+              for path, content in logging_copy.present_files(studio).items()}
+    digests = studio / logging_copy.DIGESTS
+    if digests.is_file():
+        before[logging_copy.DIGESTS] = digests.read_text(encoding="utf-8")
+    paths = sorted(before.keys() | after.keys())
+    return {path: before.get(path) for path in paths}, {path: after.get(path) for path in paths}
+
+
+def git_lines(text):
+    """Lines as git counts them. `splitlines` also ends one at a form feed, for example."""
+    return io.StringIO(text or "", newline="\n").readlines()
+
+
+def file_patch(path, before, after):
+    """A patch for `git apply`. None as the text before or after means there is no file."""
+    return "".join(
+        line if line.endswith("\n") else line + "\n\\ No newline at end of file\n"
+        for line in difflib.unified_diff(
+            git_lines(before), git_lines(after),
+            fromfile="/dev/null" if before is None else f"a/{path.as_posix()}",
+            tofile="/dev/null" if after is None else f"b/{path.as_posix()}",
+        )
+    )
+
+
 def prepare_patch(studio, repo, revision, runtime=None, work=None):
     if not re.fullmatch("[0-9a-f]{40}", revision) or git(
         repo, "rev-parse", "--verify", revision + "^{commit}", capture_output=True
@@ -150,14 +183,10 @@ def prepare_patch(studio, repo, revision, runtime=None, work=None):
     verify_schemas(studio, repo, revision)
     if runtime is not None:
         updated.update(candidate_updates(studio, repo, revision, runtime, work, original))
-    return "".join(
-        line
-        for path, after in updated.items()
-        for line in difflib.unified_diff(
-            original[path].splitlines(keepends=True), after.splitlines(keepends=True),
-            fromfile=f"a/{path.as_posix()}", tofile=f"b/{path.as_posix()}",
-        )
-    )
+    before, after = logging_updates(studio, repo, revision)
+    original.update(before)
+    updated.update(after)
+    return "".join(file_patch(path, original[path], text) for path, text in updated.items())
 
 
 def main(argv=None):

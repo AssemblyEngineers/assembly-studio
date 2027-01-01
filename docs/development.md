@@ -86,6 +86,13 @@ python3 -B tools/engine-runtime/update_pin.py --engine-repo "$engine_repo" \
 
 Use a full Engine commit SHA. The script compares every schema under `contracts/engine/schemas` byte for byte with that commit before proposing the source and schema revision pins. Schema changes need their own review. The candidate profile and test extension keep their separately verified runtime in this mode.
 
+Studio's log is written by the Engine's own logging code, so that both logs look the same. The
+original is the Engine module `engine/logging`. The patch also brings Studio's copy of it, in
+`app/src/main/java/org/assemblyengine/logging`, to the new commit. Never edit the copy: make the
+change in the Engine, then move the pin. `./gradlew :app:loggingCopy`, which is part of `check`,
+fails when the copy differs from the pinned commit and prints the command that restores it. Studio
+depends on the same version of `slf4j-api` as the Engine.
+
 Studio also reads guarded offers from engines that support `ae check-solve`. In
 `app/src/main/resources/org/assemblyengine/studio/serve/schemas/guarded`, the `solve-events`
 and `serve-tool-session` schemas match the pinned Engine. The `check-solve` and `serve-job`

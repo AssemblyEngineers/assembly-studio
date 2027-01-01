@@ -46,6 +46,7 @@ dependencies {
     implementation(libs.moderndocking.ui)
     implementation(libs.lwjgl.core)
     implementation(libs.lwjgl.opengl)
+    implementation(libs.slf4j.api)
     // The packaged 3D view currently ships native libraries for macOS arm64.
     val lwjglVersion = libs.versions.lwjgl.get()
     runtimeOnly("org.lwjgl:lwjgl:$lwjglVersion:natives-macos-arm64")
@@ -1181,6 +1182,8 @@ tasks.check {
 
 spotless {
     java {
+        // The Engine formats its own code, and loggingCopy compares it byte for byte.
+        targetExclude("src/main/java/org/assemblyengine/logging/**")
         googleJavaFormat(libs.versions.googleJavaFormat.get())
     }
 }
@@ -1218,6 +1221,14 @@ val engineRuntimeTests = tasks.register<Exec>("engineRuntimeTests") {
     commandLine("python3", "-B", "-m", "unittest", "discover", "-s", "tools/engine-runtime")
 }
 tasks.check { dependsOn(engineRuntimeTests) }
+
+val loggingCopy = tasks.register<Exec>("loggingCopy") {
+    group = "verification"
+    description = "Checks that the copied logging code is that of the pinned Engine."
+    workingDir = rootProject.projectDir
+    commandLine("python3", "-B", "tools/engine-runtime/logging_copy.py")
+}
+tasks.check { dependsOn(loggingCopy) }
 
 // Not part of `check`: it builds the pinned Engine, which takes minutes, into a temporary folder.
 tasks.register<Exec>("engineInstallReal") {

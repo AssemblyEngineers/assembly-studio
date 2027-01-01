@@ -1,0 +1,2 @@
+# Copied from engine/logging in assembly-engine by update_pin.py. Change the original.
+org.assemblyengine.logging.LogProvider

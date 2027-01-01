@@ -1,0 +1,13 @@
+# Engine 071773bc9107c1adc090ff297d0f30f0cd3d8f3a
+52601b3302f012bd2592814782eba57fb57a3532af9f5e3f1a0ef82d9f7cf868  app/src/main/java/org/assemblyengine/logging/FileLogger.java
+f527f6cf16199a9e4ea8850d6835de75b36ed448b8f60eddacc22be65844ed14  app/src/main/java/org/assemblyengine/logging/LogFiles.java
+340cf5f134933f0bf13edeacc37cec271962d75bb8e5be8b8ba35085a87c8e8a  app/src/main/java/org/assemblyengine/logging/LogFolder.java
+68deed3f934fb3860a5575f480eecc911634991b945e5d0f36e5e98016f02d72  app/src/main/java/org/assemblyengine/logging/LogLine.java
+2182ca67e98f4030965a0dd93b9046bca9ac6aab5c1aa64991bb77b34fdb7bed  app/src/main/java/org/assemblyengine/logging/LogOutput.java
+f04c65e25edeae61b5bb9f0e4b7a2912e3f86868e7c8ea40c62d2c9d6bdf2edd  app/src/main/java/org/assemblyengine/logging/LogProvider.java
+3b76cbf1e7445621f099be680be5a97c2e5a3d71568944dea73478ad5f38086e  app/src/main/java/org/assemblyengine/logging/LogQueue.java
+830f93491d06eb95fae794271ce45a63b14577f348bc223f5bd8c431572daeee  app/src/main/java/org/assemblyengine/logging/LogSettings.java
+5cf0440cd7d192ae33bacfa35d3b21da1fa56e56045fbee143737c9ea8abb05e  app/src/main/java/org/assemblyengine/logging/LogWriter.java
+5b70742439f9e062e5b8097d67f4637cb376fdc625c958fff6b82e621a8c3ad2  app/src/main/java/org/assemblyengine/logging/Logging.java
+35ae087e835d8a90ad7d14c31a1c03f11b2c00a0131d76b1c20f93fab12aa2c5  app/src/main/java/org/assemblyengine/logging/Masking.java
+c3e00d94dbb71fa9f3133e222e659437671d725970dcd044a37c7ad611c511e1  app/src/main/resources/META-INF/services/org.slf4j.spi.SLF4JServiceProvider
