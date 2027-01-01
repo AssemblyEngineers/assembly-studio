@@ -88,12 +88,7 @@ public final class ExtensionUiFixture {
 
   static Open openWorldSite(Path site, Path state, Theme theme, Path engine) throws Exception {
     return openWorld(
-        site,
-        state,
-        theme,
-        engine,
-        WorkspacePrompts.DIALOGS,
-        WorkspaceDeliveries.IMMEDIATE);
+        site, state, theme, engine, WorkspacePrompts.DIALOGS, WorkspaceDeliveries.IMMEDIATE);
   }
 
   static Open openWorld(Path site, Path state, Theme theme, Path engine, StandIns standIns)
