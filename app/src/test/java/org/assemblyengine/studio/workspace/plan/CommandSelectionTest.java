@@ -16,12 +16,12 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 import java.awt.Component;
 import java.awt.Container;
 import java.io.IOException;
-import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeMap;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
@@ -36,8 +36,8 @@ import org.assemblyengine.studio.TestEngine;
 import org.assemblyengine.studio.artifacts.PlanInspection;
 import org.assemblyengine.studio.artifacts.ReceiptInspection;
 import org.assemblyengine.studio.artifacts.ReceiptInspection.RecordedStatus;
+import org.assemblyengine.studio.artifacts.WorldFormat;
 import org.assemblyengine.studio.cli.CheckEvents;
-import org.assemblyengine.studio.cli.CheckEvidence;
 import org.assemblyengine.studio.cli.CommandReport;
 import org.assemblyengine.studio.cli.Engine;
 import org.assemblyengine.studio.cli.Invocation;
@@ -45,6 +45,7 @@ import org.assemblyengine.studio.cli.MutationReview;
 import org.assemblyengine.studio.cli.MutationRuns;
 import org.assemblyengine.studio.cli.RenderBatch;
 import org.assemblyengine.studio.json.Json;
+import org.assemblyengine.studio.lsp.WorldServeFixture;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.BlockedButtons;
@@ -285,21 +286,32 @@ class CommandSelectionTest {
   void checkReportsTheEngineRefusalWhenAReceiptChangesAfterPreflight() throws Exception {
     var ae = TestEngine.runtime().resolve("ae");
     assumeTrue(Files.isExecutable(ae), "An installed Engine is required");
-    Files.writeString(site.resolve("site.ae"), "site = {}\n");
-    var fixture = Path.of("src/test/resources/contracts/receipt-store");
-    var receipts = site.resolve("receipts");
-    copyTree(fixture.resolve("applied/receipts"), receipts);
-    var reversed = fixture.resolve("rolled-back/receipts");
-    var snapshot = "sha256:" + "a".repeat(64);
-    var choices = defaults().snapshots(List.of(snapshot), snapshot).build();
-    var selection = inspect(CommandForm.CHECK, RECEIPT, choices);
+    var resources = TestEngine.projectRoot().resolve("app/src/test/resources");
+    var source = resources.resolve("contracts/plan-directory/one-box");
+    for (var path : List.of("site.ae", "floor.ae", ".ae/snapshots", ".ae/registry"))
+      copyTree(source.resolve(path), site.resolve(path));
+    WorldServeFixture.convert(ae, site);
+    var scope = WorldServeFixture.scope(ae, site);
+    var entries = Path.of(".ae-world/history/entries");
+    var history = resources.resolve("contracts/receipt-store");
+    copyReceipts(scope.world(), history.resolve("applied"), site.resolve(entries));
+    copyReceipts(scope.world(), history.resolve("rolled-back"), site.resolve("rolled-back"));
+    var choices = CommandTestHooks.loadDefaults(scope, null, null, null, Set.of(CommandForm.CHECK));
+    var snapshot = choices.snapshots().ids().getFirst();
+    var receipt = ReceiptInspection.inspect(scope.world(), RECEIPT);
+    assertEquals(ReceiptInspection.Status.UNVERIFIED, receipt.status(), receipt.reason());
+    var selection =
+        CommandTestHooks.readTarget(
+            CommandForm.CHECK, new CommandTarget(scope, RECEIPT, receipt.version()), choices);
+    assertNull(selection.refusal());
+    var launcher = changeReceiptOnCheck(ae, entries);
     var owner = new LocalCommandRuns();
     var panel =
         onEdt(() -> {
-          var check =
-              new CheckEvidencePanel(site, () -> changingCheck(reversed, receipts), () -> {});
-          LocalCommandPanel.withEngine(check, WorkspaceEngine.fixed(new Engine(ae)));
+          var check = new CheckEvidencePanel(site, () -> {});
+          LocalCommandPanel.withEngine(check, WorkspaceEngine.fixed(new Engine(launcher)));
           LocalCommandPanel.withOwner(check, owner);
+          LocalCommandPanel.withDefaults(check, choices);
           return CommandTestHooks.withSelection(check, selection);
         });
     try {
@@ -313,7 +325,7 @@ class CommandSelectionTest {
           assertInstanceOf(
               CommandReport.Check.class, entry.report().observation(), entry.resultText());
       var refused = assertInstanceOf(CheckEvents.NotChecked.class, checked.result());
-      assertEquals("not_done", refused.findings().getFirst().cause());
+      assertEquals("not_done", refused.findings().getFirst().cause(), entry::resultText);
       awaitState(
           () ->
               named(panel, "checkEvidenceSummary", JTextComponent.class)
@@ -325,25 +337,36 @@ class CommandSelectionTest {
     }
   }
 
-  private static CheckEvidencePanel.Run changingCheck(Path reversed, Path receipts) {
-    var check = new CheckEvidence();
-    return new CheckEvidencePanel.Run() {
-      @Override
-      public CommandReport run(Invocation invocation) {
-        // A process outside Studio's site lease can still change the receipt before Engine lookup.
-        try {
-          copyTree(reversed, receipts);
-        } catch (IOException e) {
-          throw new UncheckedIOException(e);
-        }
-        return check.run(invocation);
+  private static void copyReceipts(WorldFormat world, Path fixture, Path entries)
+      throws IOException {
+    copyTree(fixture.resolve("receipts"), entries);
+    try (var receipts = Files.list(entries)) {
+      for (var directory : receipts.toList()) {
+        var record = directory.resolve("receipt.json");
+        var data = new TreeMap<>(Json.object(Json.read(record)));
+        data.put("world", world.world());
+        data.put("assembly", world.assembly());
+        data.put("format", 2L);
+        Files.writeString(record, Json.encode(data));
       }
+    }
+  }
 
-      @Override
-      public void cancel() {
-        check.cancel();
-      }
-    };
+  private Path changeReceiptOnCheck(Path ae, Path entries) throws IOException {
+    // Change the receipt after Studio has rechecked its target, at the actual Engine boundary.
+    var quotedEngine = "'" + ae.toString().replace("'", "'\\''") + "'";
+    var launcher =
+        Files.writeString(
+            executable,
+            """
+            #!/bin/sh
+            if [ "$2" = check ]; then
+              cp -R rolled-back/. "%s" || exit 1
+            fi
+            exec %s "$@"
+            """
+                .formatted(entries, quotedEngine));
+    return launcher;
   }
 
   @ParameterizedTest
