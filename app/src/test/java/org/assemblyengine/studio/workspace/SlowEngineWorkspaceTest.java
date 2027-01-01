@@ -33,6 +33,7 @@ import org.assemblyengine.studio.actions.SettingsDialog;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.LanguageServerSession;
+import org.assemblyengine.studio.lsp.WorldServeFixture;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.Buttons;
@@ -79,11 +80,11 @@ class SlowEngineWorkspaceTest {
       stop = open(EarthworksSite.copyTo(temporary.resolve("stop/site")), engine, clock);
       acknowledge =
           open(EarthworksSite.copyTo(temporary.resolve("keep-waiting/site")), engine, clock);
-      // A session is connected before its process has launched. Moving the clock past the launch
+      // A world connection is published after initialization. Moving the clock past the launch
       // deadline first would rightly stop an engine whose launch had not returned yet, so wait
       // until each process is attached.
       for (var each : List.of(workspace, stop, acknowledge))
-        await(() -> each.session().connection().isPresent(), 45);
+        await(() -> Files.isRegularFile(each.site().resolve("slow-engine-pids")), 45);
       long generation = verifySlowStart(workspace.session(), settings, clock);
       verifyWaitingWorkspace(workspace);
       stopEngine(stop, clock);
@@ -157,7 +158,7 @@ class SlowEngineWorkspaceTest {
     await(
         () ->
             session.designCurrent()
-                && session.elements().stream().anyMatch(e -> e.name().equals("grade")),
+                && session.elements().stream().anyMatch(e -> e.name().equals("bay.grade")),
         90);
     assertEquals(generation, session.connectionGeneration());
     assertFalse(session.startingSlowly());
@@ -307,7 +308,10 @@ class SlowEngineWorkspaceTest {
   private Workspace open(EarthworksSite fixture, Path engine, ManualEngineTimer clock)
       throws Exception {
     var site = fixture.site();
-    var model = DemoSite.openLocal(site, clock.timers());
+    WorldServeFixture.convert(fixture.engine(), site);
+    var model =
+        DemoSite.openWorld(
+            WorldServeFixture.scope(fixture.engine(), site).inspection(), clock.timers());
     var prefs =
         EarthworksSite.preferences(
             site.resolveSibling("state"), site, fixture.studioModuleDigest(), engine);

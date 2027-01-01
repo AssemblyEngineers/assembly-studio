@@ -26,6 +26,7 @@ import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.lsp.EngineWaits;
 import org.assemblyengine.studio.lsp.LanguageContext.Change;
 import org.assemblyengine.studio.lsp.LanguageServerSession;
+import org.assemblyengine.studio.lsp.WorldServeFixture;
 import org.assemblyengine.studio.serve.Point;
 import org.assemblyengine.studio.serve.SceneClient;
 import org.assemblyengine.studio.serve.ServeChannel;
@@ -60,7 +61,9 @@ class OutlinePreviewWorkspaceTest {
   @Test
   void aCheckedDesignShowsOutlinesUntilTheSiteUsesASavedSnapshot() throws Exception {
     var root = createSite();
-    var site = DemoSite.openLocal(root);
+    var engine = TestEngine.runtime().resolve("ae");
+    WorldServeFixture.convert(engine, root);
+    var site = DemoSite.openWorld(WorldServeFixture.scope(engine, root).inspection());
     var session = (LanguageServerSession) site.lsp();
     var view = open(site);
     try {
@@ -83,7 +86,7 @@ class OutlinePreviewWorkspaceTest {
           "outline-preview-compact", view, new Dimension(1100, 760));
       SwingUtilities.invokeAndWait(() -> checkUnavailableCommands(view));
 
-      copyFixtureInput(root, "snapshots", SNAPSHOT);
+      copyFixtureInput(root, ".ae-world", "snapshots", SNAPSHOT);
       setContext(session, Change.select(SNAPSHOT), Change.KEEP);
       var streamer = awaitDrawnLayers(view);
       SwingUtilities.invokeAndWait(() -> checkDrawnLayers(view, streamer));
@@ -99,7 +102,7 @@ class OutlinePreviewWorkspaceTest {
             NO_SNAPSHOT,
             visibleComponent(view, NOTICE).map(JLabel.class::cast).orElseThrow().getText());
         assertEquals(CAMERA, view.view3dPane().camera());
-        assertEquals("post", view.previewSlice().selected());
+        assertEquals("bay.post", view.previewSlice().selected());
       });
     } finally {
       SwingUtilities.invokeAndWait(view::dispose);
@@ -120,7 +123,7 @@ class OutlinePreviewWorkspaceTest {
     view.run(OUTLINES);
     assertTrue(visibleComponent(view, NOTICE).isPresent());
     view.run("view.inspector");
-    view.reveal("post");
+    view.reveal("bay.post");
     view.view3dPane().moveTo(CAMERA);
   }
 
@@ -136,7 +139,7 @@ class OutlinePreviewWorkspaceTest {
     assertLayer(view, WORLD, null, true);
     assertLayer(view, DESIGN, null, true);
     assertEquals(CAMERA, view.view3dPane().camera());
-    assertEquals("post", view.previewSlice().selected());
+    assertEquals("bay.post", view.previewSlice().selected());
     assertTrue(view.localScene().selectedArchive().isEmpty(), "an archive is optional");
     view.run(WORLD);
     assertLayer(view, WORLD, null, false);
@@ -209,7 +212,7 @@ class OutlinePreviewWorkspaceTest {
   private Path createSite() throws IOException {
     var root = Files.createDirectory(temporary.resolve("Preview site")).toRealPath();
     Files.copy(FIXTURE.resolve("site.ae"), root.resolve("site.ae"));
-    copyFixtureInput(root, "registry", BLOCK_LIST);
+    copyFixtureInput(root, ".ae", "registry", BLOCK_LIST);
     Files.writeString(
         root.resolve("platform.ae"),
         """
@@ -226,11 +229,12 @@ class OutlinePreviewWorkspaceTest {
     return root;
   }
 
-  private static void copyFixtureInput(Path root, String folder, String selector)
+  private static void copyFixtureInput(Path root, String store, String folder, String selector)
       throws IOException {
     var path = Path.of(".ae", folder, selector + ".json");
-    Files.createDirectories(root.resolve(path).getParent());
-    Files.copy(FIXTURE.resolve(path), root.resolve(path));
+    var target = root.resolve(store).resolve(folder).resolve(path.getFileName());
+    Files.createDirectories(target.getParent());
+    Files.copy(FIXTURE.resolve(path), target);
   }
 
   private static Optional<Component> visibleComponent(Component root, String name) {
