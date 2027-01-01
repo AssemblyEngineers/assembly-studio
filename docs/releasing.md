@@ -62,6 +62,19 @@ In `assembly-site`:
    link to, and follow each link.
 3. Run the site's checks, then deploy it.
 
+## 4. The Homebrew tap
+
+[homebrew-tap](https://github.com/AssemblyEngineers/homebrew-tap) installs both. In a checkout of
+it, run this after each of the two is public, then commit and push to `main`:
+
+```sh
+git pull
+./update.py ae 0.6.0
+./update.py studio 0.6.0
+```
+
+The Check workflow installs them on macOS and Linux. Wait for it to pass.
+
 ## If something is wrong after publishing
 
 Leave the published files as they are, because people have them already. Raise the version, fix the
