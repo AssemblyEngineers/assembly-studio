@@ -17,7 +17,6 @@ import org.assemblyengine.studio.api.Contributions;
 import org.assemblyengine.studio.api.Contributions.Picture;
 import org.assemblyengine.studio.api.Registration;
 import org.assemblyengine.studio.lsp.LanguageServerSession;
-import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.kit.PicturePicker;
 import org.assemblyengine.studio.ui.kit.ReferenceList;
@@ -39,26 +38,23 @@ class RealInspectorNewPicturesTest {
     Files.writeString(
         site.resolve(DESIGN),
         Files.readString(site.resolve(DESIGN)) + "test_span bridge {\n  carries = sample\n}\n");
-    ExtensionUiFixture.rememberConsent(site, temporary.resolve("state"));
-    var preferences = new StudioPreferences(temporary.resolve("state/preferences.properties"));
-    preferences.setEnginePath(AE);
-    var open = ExtensionUiFixture.openSite(site, preferences, Theme.DARK, AE, new StandIns());
+    var open = ExtensionUiFixture.openWorldSite(site, temporary.resolve("state"), Theme.DARK, AE);
     var view = open.view();
     try {
       var session = (LanguageServerSession) open.site().lsp();
-      var settings = Path.of("settings.ae");
+      var settings = Path.of("bay/settings.ae");
       String text = Files.readString(open.site().root().resolve(settings));
       edt(() -> {
         session.openDocument(settings, text);
         return null;
       });
       awaitState(
-          () -> session.elements().stream().anyMatch(e -> e.name().equals("bridge")),
+          () -> session.elements().stream().anyMatch(e -> e.name().equals("bay.bridge")),
           "the span",
           60);
       WorkspaceTestSupport.awaitLoaded(view);
       edt(() -> {
-        view.reveal("bridge");
+        view.reveal("bay.bridge");
         return null;
       });
       awaitState(

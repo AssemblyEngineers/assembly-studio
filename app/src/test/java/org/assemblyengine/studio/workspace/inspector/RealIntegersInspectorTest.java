@@ -4,7 +4,6 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.junit.jupiter.api.Assertions.fail;
 
 import java.awt.Component;
 import java.awt.Container;
@@ -21,10 +20,15 @@ import java.util.stream.Stream;
 import javax.swing.JTextField;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.EarthworksSite;
+import org.assemblyengine.studio.cli.Engine;
+import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.documents.WorkspaceEditApplier;
 import org.assemblyengine.studio.forms.MemberForm;
 import org.assemblyengine.studio.json.Json;
-import org.assemblyengine.studio.lsp.LiveLanguageServer;
+import org.assemblyengine.studio.lsp.EngineWaits;
+import org.assemblyengine.studio.lsp.LanguageServer;
+import org.assemblyengine.studio.lsp.LanguageServerSession;
+import org.assemblyengine.studio.lsp.WorldServeFixture;
 import org.assemblyengine.studio.serve.JobClient;
 import org.assemblyengine.studio.serve.MemberType;
 import org.assemblyengine.studio.serve.MemberValue;
@@ -61,26 +65,36 @@ class RealIntegersInspectorTest {
     var fixture = EarthworksSite.copyTo(temporary.resolve("site"));
     var site = fixture.site();
     var ae = fixture.engine();
-    var grade = site.resolve("grade.ae");
+    var source = site.resolve("grade.ae");
     Files.writeString(
-        grade, Files.readString(grade).replace("fits = [berm]", "fits = [berm, spine]") + SPINE);
+        source, Files.readString(source).replace("fits = [berm]", "fits = [berm, spine]") + SPINE);
+    WorldServeFixture.convert(ae, site);
+    var scope = WorldServeFixture.scope(ae, site);
+    var model = DemoSite.openWorld(scope.inspection());
+    var grade = site.resolve("bay/grade.ae");
     var original = Files.readString(grade);
     int line = original.lines().toList().indexOf("landform spine {");
 
-    try (var server = new LiveLanguageServer(List.of(ae.toString(), "serve"), site)) {
+    try (var server = (LanguageServerSession) model.lsp()) {
+      scope.connect(server, Engine.of(ae));
       // The design file stays closed, so the printed edit is for the file on disk.
-      server.openDocument(Path.of("site.ae"), Files.readString(site.resolve("site.ae")));
-      long deadline = System.nanoTime() + Duration.ofSeconds(90).toNanos();
-      while (server.status().isEmpty()
-          || !"passed".equals(server.status().orElseThrow().checks().get("source"))) {
-        if (server.status().filter(s -> "problems".equals(s.checks().get("source"))).isPresent())
-          fail("The design did not compile: " + server.diagnostics());
-        assertTrue(System.nanoTime() < deadline, () -> "compile did not pass: " + server.status());
-        Thread.sleep(25);
-      }
+      for (var header : List.of("world.ae", "bay/assembly.ae"))
+        server.openDocument(Path.of(header), Files.readString(site.resolve(header)));
+      EngineWaits.await(
+          server,
+          () ->
+              server.designCurrent()
+                  && server
+                      .completedDesignCheck()
+                      .filter(LanguageServer.DesignCheck::bound)
+                      .isPresent(),
+          Duration.ofSeconds(90),
+          () -> "The design did not compile: " + server.diagnostics());
       var client = new WorkspaceClient(ServeChannel.over(server));
       var members =
-          client.members("grade.ae", new WorkspaceEdit.Position(line, 0)).get(30, TimeUnit.SECONDS);
+          client
+              .members("bay/grade.ae", new WorkspaceEdit.Position(line, 0))
+              .get(30, TimeUnit.SECONDS);
       var radius =
           members.members().stream()
               .filter(member -> member.name().equals("radius"))
@@ -97,8 +111,8 @@ class RealIntegersInspectorTest {
 
       // The field shows the list as the design writes it, and an edit is printed by the engine.
       var target =
-          new WorkspaceClient.ElementTarget("grade.ae", new WorkspaceEdit.Position(line, 0));
-      assertEquals("[2, 3]", edit(site, client, target, members.members(), "[2]", "radius = [2]"));
+          new WorkspaceClient.ElementTarget("bay/grade.ae", new WorkspaceEdit.Position(line, 0));
+      assertEquals("[2, 3]", edit(model, client, target, members.members(), "[2]", "radius = [2]"));
       // Text that is not a list of whole numbers is refused at the field and never printed.
       var refusal = refused(members.members(), "[2, x]");
       assertEquals("Enter whole numbers separated by commas, such as [3, 0, 5].", refusal);
@@ -116,26 +130,28 @@ class RealIntegersInspectorTest {
           negative.reason().startsWith("Corner radius 1 for spine is -1 blocks."),
           negative.reason());
       var negativeMembers =
-          client.members("grade.ae", new WorkspaceEdit.Position(line, 0)).get(30, TimeUnit.SECONDS);
-      var field = new DesignAddress("spine", new ShapeId("radius", -1, null));
+          client
+              .members("bay/grade.ae", new WorkspaceEdit.Position(line, 0))
+              .get(30, TimeUnit.SECONDS);
+      var field = new DesignAddress("bay.spine", new ShapeId("radius", -1, null));
       // Plant: treating an INTEGERS stop with no row as a collection drops it to the element.
-      assertEquals(field, DesignMessages.stopAddress("spine", members, wrongLength));
+      assertEquals(field, DesignMessages.stopAddress("bay.spine", members, wrongLength));
       // Plant: addressing the entry's row, which the form has no control for, fails here.
-      assertEquals(field, DesignMessages.stopAddress("spine", negativeMembers, negative));
+      assertEquals(field, DesignMessages.stopAddress("bay.spine", negativeMembers, negative));
     }
   }
 
   /// Types `text` into the radius field of a form over `members` and returns what the field showed
   /// before, once the engine's printed edit has been applied and undone.
   private static String edit(
-      Path site,
+      DemoSite site,
       WorkspaceClient client,
       WorkspaceClient.PrintTarget target,
       List<org.assemblyengine.studio.serve.Member> members,
       String text,
       String written)
       throws Exception {
-    var file = site.resolve("grade.ae");
+    var file = site.root().resolve("bay/grade.ae");
     var before = Files.readString(file);
     var applied = new CompletableFuture<WorkspaceEditApplier.Outcome>();
     var shown = new AtomicReference<String>();
@@ -155,7 +171,8 @@ class RealIntegersInspectorTest {
                           return;
                         }
                         CompletableFuture.supplyAsync(() ->
-                                new WorkspaceEditApplier(site, path -> Optional.empty())
+                                new WorkspaceEditApplier(
+                                        site, path -> Optional.empty(), new java.util.HashSet<>())
                                     .apply(result.edit()))
                             .whenComplete((outcome, error) -> {
                               if (error != null) applied.completeExceptionally(error);
@@ -203,14 +220,16 @@ class RealIntegersInspectorTest {
                 "--json",
                 "solve",
                 "grade",
+                "--assembly",
+                "bay",
                 "--component",
                 "earthworks",
                 "--solver",
                 "earthwork",
                 "--snapshot",
-                prefix(site.resolve(".ae/snapshots")),
+                prefix(site.resolve(".ae-world/snapshots")),
                 "--registry",
-                prefix(site.resolve(".ae/registry")))
+                prefix(site.resolve(".ae-world/registry")))
             .directory(site.toFile())
             .redirectError(ProcessBuilder.Redirect.DISCARD)
             .start();

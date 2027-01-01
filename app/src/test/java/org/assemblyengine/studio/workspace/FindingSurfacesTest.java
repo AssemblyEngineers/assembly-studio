@@ -36,7 +36,6 @@ import org.assemblyengine.studio.EarthworksSite;
 import org.assemblyengine.studio.WorkspaceTestSupport;
 import org.assemblyengine.studio.artifacts.SiteArtifacts;
 import org.assemblyengine.studio.cli.MutationRuns;
-import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.demo.DemoSiteFixture;
 import org.assemblyengine.studio.findings.Findings;
 import org.assemblyengine.studio.lsp.LanguageContext;
@@ -149,7 +148,7 @@ class FindingSurfacesTest {
   void aMissingEarthworkBraceUsesTheEnginesExactMessageAcrossSurfaces() throws Exception {
     var fixture = EarthworksSite.copyTo(root.resolve("site"));
     var site = fixture.site();
-    var model = DemoSite.openLocal(site);
+    var model = EarthworksWorkspaceFixture.world(fixture);
     var engine = (LanguageServerSession) model.lsp();
     var preferences = fixture.preferences(root.resolve("state"));
     var view =
@@ -164,7 +163,7 @@ class FindingSurfacesTest {
     try {
       WorkspaceTestSupport.awaitLoaded(view);
       edt(view::extensionSession).ready().get(15, TimeUnit.SECONDS);
-      var grade = Path.of("grade.ae");
+      var grade = EarthworksWorkspaceFixture.WORLD_DESIGN;
       String original = Files.readString(site.resolve(grade));
       String withoutBrace = original.replace("earthwork grade {", "earthwork grade");
       assertFalse(original.equals(withoutBrace), "remove the opening brace from the fixture");
@@ -172,10 +171,10 @@ class FindingSurfacesTest {
       await(
           () ->
               original.equals(view.editorPanel().currentText())
-                  && engine.elements().stream().anyMatch(e -> e.name().equals("grade")),
+                  && engine.elements().stream().anyMatch(e -> e.name().equals("bay.grade")),
           "The Earthworks design did not load");
       SwingUtilities.invokeAndWait(() -> {
-        view.reveal("grade");
+        view.reveal("bay.grade");
         view.view3dPane().setMode(ViewMode.PLAN);
         ExtensionUiFixture.currentEditor(view.editorPanel()).setText(withoutBrace);
       });
@@ -188,7 +187,7 @@ class FindingSurfacesTest {
                           && "unexpected_character".equals(d.cause())
                           && d.message().startsWith(expected + "\n")),
           "The engine did not report the missing opening brace");
-      assertSyntaxCopy(view, expected, expected, "grade.ae:2");
+      assertSyntaxCopy(view, expected, expected, "bay/grade.ae:2");
 
       int closing = original.indexOf("\n}\n\nlandform");
       assertTrue(closing > 0, "find the grade block's closing brace");
@@ -207,7 +206,8 @@ class FindingSurfacesTest {
               .filter(d -> d.message().startsWith(closingMessage))
               .findFirst()
               .orElseThrow();
-      assertSyntaxCopy(view, closingMessage, closingMessage, "grade.ae:" + (diagnostic.line() + 1));
+      assertSyntaxCopy(
+          view, closingMessage, closingMessage, "bay/grade.ae:" + (diagnostic.line() + 1));
     } finally {
       SwingUtilities.invokeAndWait(view::dispose);
     }
