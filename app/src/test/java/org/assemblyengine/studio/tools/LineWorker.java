@@ -64,6 +64,9 @@ public final class LineWorker implements ServeChannel {
   /// Leaves the start of a session unanswered.
   public boolean holdOpen;
 
+  /// Leaves a pick unanswered.
+  public boolean holdPicks;
+
   /// What comes back instead of the reply to a drawing, a commit or the start of a session.
   public Throwable gestureFailure;
 
@@ -241,7 +244,7 @@ public final class LineWorker implements ServeChannel {
     if (pickFailure != null) return CompletableFuture.failedFuture(pickFailure);
     var reply = state();
     if (omitLines) reply.remove("lines");
-    return CompletableFuture.completedFuture(reply);
+    return holdPicks ? new CompletableFuture<>() : CompletableFuture.completedFuture(reply);
   }
 
   private CompletableFuture<Object> range(Map<String, Object> params) {

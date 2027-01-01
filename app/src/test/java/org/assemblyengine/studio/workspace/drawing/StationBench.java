@@ -61,6 +61,11 @@ final class StationBench implements AutoCloseable {
   }
 
   StationBench(ViewMode mode, ToolPanelHarness.CatalogLanguage language) throws Exception {
+    this(mode, language, Theme.DARK);
+  }
+
+  StationBench(ViewMode mode, ToolPanelHarness.CatalogLanguage language, Theme theme)
+      throws Exception {
     this.mode = mode;
     var source =
         new ToolPanelHarness.DesignBuffer() {
@@ -74,7 +79,7 @@ final class StationBench implements AutoCloseable {
             done.accept(refusal);
           }
         };
-    ui = onEdt(() -> new ToolPanelHarness(Theme.DARK, language.server, worker, source));
+    ui = onEdt(() -> new ToolPanelHarness(theme, language.server, worker, source));
     stations = ui.panel.layer().stations();
     edt(() -> {
       ui.panel.presentDialogs((dialog, title, modal) -> dialogs.add(dialog));
