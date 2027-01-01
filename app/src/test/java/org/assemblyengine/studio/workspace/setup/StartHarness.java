@@ -82,12 +82,6 @@ public final class StartHarness {
     journey.engine = engine;
   }
 
-  /// The pinned legacy Engine still exercises its real terrain reader against a separate fixture.
-  public void useLegacyProbe(Path legacy, Engine engine) {
-    var probe = StarterProbe.local();
-    journey.starterProbe = (ignored, site, query) -> probe.read(engine, legacy, query);
-  }
-
   /// Makes the journey's starter probe fail with this error, for tests outside the start package.
   public void failStarterProbe(Supplier<? extends IOException> failure) {
     journey.starterProbe =

@@ -25,10 +25,10 @@ import org.assemblyengine.studio.cli.CommandReport;
 import org.assemblyengine.studio.cli.Engine;
 import org.assemblyengine.studio.cli.MutationRuns;
 import org.assemblyengine.studio.cli.PlanEvents;
-import org.assemblyengine.studio.contracts.SiteFile;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.lsp.LiveLanguageServer;
+import org.assemblyengine.studio.lsp.WorldServeFixture;
 import org.assemblyengine.studio.serve.ServeError;
 import org.assemblyengine.studio.settings.SiteStateStore;
 import org.assemblyengine.studio.workspace.command.CommandFlow;
@@ -153,12 +153,7 @@ class StarterPlacementWizardTest {
     Inputs inputs;
     try {
       inputs = fetch(wizard, terrain);
-      var legacy = wizard.site().resolveSibling("fixture");
-      Files.writeString(
-          legacy.resolve("site.ae"),
-          SiteFile.forRegion(
-              "harbor", "minecraft:overworld", terrain.minY(), terrain.height(), -1, -1, 1, 1));
-      StartHarness.onEdt(() -> wizard.useLegacyProbe(legacy, Engine.of(AE)));
+      StartHarness.onEdt(() -> wizard.useEngine(Engine.of(AE)));
       var offered = wizard.text("startExampleNote");
       assertTrue(
           StartHarness.onEdt(() -> wizard.find(JButton.class, "startAddExample").isVisible()),
@@ -184,21 +179,21 @@ class StarterPlacementWizardTest {
       wizard.close();
     }
     var world = wizard.opened.getFirst();
-    var legacy = world.resolveSibling("fixture");
-    var stateDir = wizard.preferences.siteStatesDirectory();
+    var model = DemoSite.openWorld(WorldServeFixture.scope(AE, world).inspection());
     var state = SiteStateStore.open(wizard.worldSettings(), world).load();
+    var post = Path.of("main").resolve(POST);
+    var canopy = Path.of("main").resolve(CANOPY);
     state =
         state.withTabs(
             new org.assemblyengine.studio.settings.SiteState.Tabs(
                 List.of(
-                    new org.assemblyengine.studio.settings.SiteState.OpenTab(POST.toString(), 1, 7),
+                    new org.assemblyengine.studio.settings.SiteState.OpenTab(post.toString(), 1, 7),
                     new org.assemblyengine.studio.settings.SiteState.OpenTab(
-                        CANOPY.toString(), 1, 7)),
-                POST.toString()));
-    SiteStateStore.open(stateDir, legacy).queueSave(state).get();
-    wizard.preferences.setSiteTrust(legacy, true);
-    Files.move(world.resolve("main/plots"), legacy.resolve("plots"));
-    openAndPlan(wizard, DemoSite.openLocal(legacy), inputs);
+                        canopy.toString(), 1, 7)),
+                post.toString()));
+    SiteStateStore.open(wizard.worldSettings(), world).queueSave(state).get();
+    wizard.preferences.setSiteTrust(world, true);
+    openAndPlan(wizard, model, inputs);
   }
 
   private static Inputs fetch(StartHarness wizard, Terrain terrain) throws Exception {
@@ -258,7 +253,7 @@ class StarterPlacementWizardTest {
     try {
       wizard.await("both saved design tabs", () -> view.editorPanel().openTabs().size() == 2);
       assertEquals(
-          List.of(POST, CANOPY),
+          List.of(Path.of("main").resolve(POST), Path.of("main").resolve(CANOPY)),
           StartHarness.onEdt(
               () -> view.editorPanel().openTabs().stream().map(tab -> tab.editor.file()).toList()));
       try {
@@ -272,18 +267,19 @@ class StarterPlacementWizardTest {
         throw new AssertionError(
             reason + " " + local.lsp().state() + " " + local.lsp().diagnostics(), timeout);
       }
-      runPlan(wizard, view, local.root(), inputs);
+      runPlan(wizard, view, local, inputs);
     } finally {
       StartHarness.onEdt(view::dispose);
     }
   }
 
-  private static void runPlan(StartHarness wizard, WorkspaceView view, Path site, Inputs inputs)
+  private static void runPlan(StartHarness wizard, WorkspaceView view, DemoSite model, Inputs inputs)
       throws Exception {
+    var site = model.root();
     var panel = new AtomicReference<PlanGenerationPanel>();
     StartHarness.onEdt(() -> {
       view.configurePlanPanel(path -> {
-        var form = PlanTestHooks.planGenerationPanel(path, () -> {});
+        var form = PlanTestHooks.planGenerationPanel(new org.assemblyengine.studio.workspace.site.SiteScope(model), () -> {});
         panel.set(form);
         return form;
       });
@@ -316,7 +312,14 @@ class StarterPlacementWizardTest {
   private record Inputs(Path snapshot, Path registry) {
     List<String> planArguments() {
       return List.of(
-          "--json", "plan", "--snapshot", digest(snapshot), "--registry", digest(registry));
+          "--json",
+          "plan",
+          "--snapshot",
+          digest(snapshot),
+          "--registry",
+          digest(registry),
+          "--assembly",
+          "main");
     }
   }
 
