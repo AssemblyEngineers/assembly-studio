@@ -20,6 +20,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
@@ -41,6 +42,7 @@ import org.assemblyengine.studio.TestEngine;
 import org.assemblyengine.studio.actions.Actions;
 import org.assemblyengine.studio.cli.MutationRuns;
 import org.assemblyengine.studio.demo.DemoSite;
+import org.assemblyengine.studio.lsp.WorldServeFixture;
 import org.assemblyengine.studio.documents.NewKitFile;
 import org.assemblyengine.studio.kits.Kit;
 import org.assemblyengine.studio.kits.KitChanges;
@@ -59,7 +61,7 @@ import org.junit.jupiter.api.io.TempDir;
 
 /// Making a kit and changing its sections and roles from the commands, over the pinned engine.
 class KitCommandsTest {
-  private static final Path KIT = Path.of("data/kits/wall.aekit");
+  private static final Path KIT = Path.of("bay/data/kits/wall.aekit");
 
   private static final String TEXT =
       """
@@ -90,7 +92,7 @@ class KitCommandsTest {
   @Test
   void fromAnEmptySiteAKitASectionAndARoleArePaintedAndSavedWithNoTextTyped() throws Exception {
     try (var site = open()) {
-      var created = site.root().resolve("data/kits/new_kit.aekit");
+      var created = site.root().resolve("bay/data/kits/new_kit.aekit");
       site.ask("kit.new");
       site.press();
       awaitState(() -> Files.exists(created), "the new kit's file");
@@ -98,7 +100,7 @@ class KitCommandsTest {
 
       // The site lists it, as it does a design file it has just made.
       awaitState(
-          () -> site.demo().editorFiles().contains(Path.of("data/kits/new_kit.aekit")),
+          () -> site.demo().editorFiles().contains(Path.of("bay/data/kits/new_kit.aekit")),
           "the new kit in the site's files");
       assertEquals(
           "kit new_kit {\n  version = 1\n  roles = {}\n  legend = {}\n}\n",
@@ -251,10 +253,10 @@ class KitCommandsTest {
   @Test
   void deletingASectionABridgeNamesWarnsAndNamesTheBridge() throws Exception {
     try (var site = open(KIT, TEXT)) {
-      Files.writeString(site.root().resolve("bridges.ae"), BRIDGES);
+      Files.writeString(site.root().resolve("bay/bridges.ae"), BRIDGES);
       site.openGrid();
       awaitState(
-          () -> site.demo().designFiles().contains(Path.of("bridges.ae")),
+          () -> site.demo().designFiles().contains(Path.of("bay/bridges.ae")),
           "the bridge's file to be listed");
 
       var dialog = site.ask("kit.delete-section");
@@ -262,7 +264,7 @@ class KitCommandsTest {
 
       var said = edt(() -> texts(named(dialog, KitUsesPanel.NAME)));
       assertTrue(said.contains("1 element names low:"), said.toString());
-      assertTrue(said.contains("structure main_span in bridges.ae"), said.toString());
+      assertTrue(said.contains("structure main_span in bay/bridges.ae"), said.toString());
       edt(() -> {
         assertTrue(dialog.primaryButton().isEnabled());
         assertEquals(dialog.closeButton(), dialog.defaultButton());
@@ -297,7 +299,7 @@ class KitCommandsTest {
         assertFalse(dialog.dismissed());
         return null;
       });
-      try (var files = Files.walk(site.root().resolve("data"))) {
+      try (var files = Files.walk(site.root().resolve("bay/data"))) {
         assertEquals(1, files.filter(Files::isRegularFile).count());
       }
     }
@@ -313,7 +315,7 @@ class KitCommandsTest {
       });
       site.type("kitName", "fence");
       site.press();
-      var copy = site.root().resolve("data/kits/fence.aekit");
+      var copy = site.root().resolve("bay/data/kits/fence.aekit");
       awaitState(() -> Files.exists(copy), "the copy");
 
       assertEquals(TEXT.replace("kit wall", "kit fence"), Files.readString(copy));
@@ -528,13 +530,9 @@ class KitCommandsTest {
 
   @Test
   void aLibrarysKitWithNoSectionSaysItIsReadOnlyAndOffersTheCopy() throws Exception {
-    var digest = "a".repeat(64);
-    var held = Path.of(".ae/libraries/" + digest + "/data/kits/bare.aekit");
     var bare = TEXT.substring(0, TEXT.indexOf("section low")).replace("kit wall", "kit bare");
-    try (var site = open(held, bare)) {
-      Files.writeString(
-          site.root().resolve("ae.lock"),
-          "{\"components\":{},\"libraries\":{\"fixture.halls\":\"sha256:" + digest + "\"}}");
+    try (var site = openLibrary(Map.of("data/kits/bare.aekit", bare))) {
+      var held = site.libraryKit("bare.aekit");
       edt(() -> site.view.kitPanes().openKit(held, true));
       awaitState(() -> site.inPane("kitCopy") != null, "the empty library kit", 30);
 
@@ -559,17 +557,11 @@ class KitCommandsTest {
 
   @Test
   void theWayToCopyALibraryKitFollowsWhyNewKitCantRun() throws Exception {
-    var digest = "a".repeat(64);
-    var library = Path.of(".ae/libraries/" + digest + "/data/kits");
-    var grid = library.resolve("deck.aekit");
-    var bare = library.resolve("bare.aekit");
-    try (var site = open(grid, TEXT.replace("kit wall", "kit deck"))) {
-      Files.writeString(
-          site.root().resolve(bare),
-          TEXT.substring(0, TEXT.indexOf("section low")).replace("kit wall", "kit bare"));
-      Files.writeString(
-          site.root().resolve("ae.lock"),
-          "{\"components\":{},\"libraries\":{\"fixture.halls\":\"sha256:" + digest + "\"}}");
+    var empty = TEXT.substring(0, TEXT.indexOf("section low")).replace("kit wall", "kit bare");
+    try (var site = openLibrary(Map.of("data/kits/deck.aekit", TEXT.replace("kit wall", "kit deck"),
+        "data/kits/bare.aekit", empty))) {
+      var grid = site.libraryKit("deck.aekit");
+      var bare = site.libraryKit("bare.aekit");
       // A review that is open, as far as New kit asks.
       var reviewing = new AtomicBoolean(true);
       var workflow = WorkspaceView.class.getDeclaredField("designFileWorkflow");
@@ -625,12 +617,8 @@ class KitCommandsTest {
 
   @Test
   void aLibrarysKitRefusesEveryChangeAndNewKitCopiesIt() throws Exception {
-    var digest = "a".repeat(64);
-    var held = Path.of(".ae/libraries/" + digest + "/data/kits/deck.aekit");
-    try (var site = open(held, TEXT.replace("kit wall", "kit deck"))) {
-      Files.writeString(
-          site.root().resolve("ae.lock"),
-          "{\"components\":{},\"libraries\":{\"fixture.halls\":\"sha256:" + digest + "\"}}");
+    try (var site = openLibrary(Map.of("data/kits/deck.aekit", TEXT.replace("kit wall", "kit deck")))) {
+      var held = site.libraryKit("deck.aekit");
       edt(() -> site.view.kitPanes().openKit(held, true));
       awaitState(() -> !site.view.kitPanes().editors().isEmpty(), "the library kit's grid", 30);
 
@@ -657,7 +645,7 @@ class KitCommandsTest {
       });
       site.type("kitName", "deck");
       site.press();
-      var copy = site.root().resolve("data/kits/deck.aekit");
+      var copy = site.root().resolve("bay/data/kits/deck.aekit");
       awaitState(() -> Files.exists(copy), "the copy");
       assertEquals(TEXT.replace("kit wall", "kit deck"), Files.readString(copy));
 
@@ -754,7 +742,7 @@ class KitCommandsTest {
   @Test
   void aKitsOwnButtonsAreAboutThatKitWhereverTheKeysAre() throws Exception {
     try (var site = open(KIT, TEXT)) {
-      var blank = Path.of("data/kits/blank.aekit");
+      var blank = Path.of("bay/data/kits/blank.aekit");
       Files.writeString(site.root().resolve(blank), KitChanges.emptyKit("blank"));
       edt(() -> site.view.kitPanes().openKit(blank, true));
       awaitState(() -> site.pane(blank, "kit.new-section") != null, "the empty kit", 30);
@@ -831,7 +819,7 @@ class KitCommandsTest {
       assertEquals(TEXT, read(site.root().resolve(KIT)), "not saved");
 
       site.copyOf(KIT, "fence");
-      var copy = site.root().resolve("data/kits/fence.aekit");
+      var copy = site.root().resolve("bay/data/kits/fence.aekit");
       awaitState(() -> Files.exists(copy), "the copy");
       assertTrue(Files.readString(copy).contains("\"ss\""), Files.readString(copy));
 
@@ -848,15 +836,15 @@ class KitCommandsTest {
         return null;
       });
       var dialog = site.copyOf(KIT, "gate");
-      site.awaitProblem(dialog, "data/kits/wall.aekit doesn’t read as a kit:");
-      assertFalse(Files.exists(site.root().resolve("data/kits/gate.aekit")));
+      site.awaitProblem(dialog, "bay/data/kits/wall.aekit doesn’t read as a kit:");
+      assertFalse(Files.exists(site.root().resolve("bay/data/kits/gate.aekit")));
     }
   }
 
   @Test
   void theWarningReadsWhatAnOpenDesignHoldsNow() throws Exception {
     try (var site = open(KIT, TEXT)) {
-      var bridges = Path.of("bridges.ae");
+      var bridges = Path.of("bay/bridges.ae");
       Files.writeString(site.root().resolve(bridges), "structure main_span {}\n");
       site.openGrid();
       awaitState(() -> site.demo().designFiles().contains(bridges), "the file to be listed");
@@ -874,7 +862,7 @@ class KitCommandsTest {
       site.awaitUses();
 
       var said = edt(() -> texts(named(dialog, KitUsesPanel.NAME)));
-      assertTrue(said.contains("structure main_span in bridges.ae"), said.toString());
+      assertTrue(said.contains("structure main_span in bay/bridges.ae"), said.toString());
     }
   }
 
@@ -909,8 +897,8 @@ class KitCommandsTest {
       site.press();
       // The file is there a moment before its dialog closes, and New kit only raises an open one.
       awaitState(second::dismissed, "the second kit's dialog to close");
-      assertTrue(Files.exists(site.root().resolve("data/kits/second.aekit")));
-      assertFalse(Files.exists(site.root().resolve("data/kits/called_off.aekit")));
+      assertTrue(Files.exists(site.root().resolve("bay/data/kits/second.aekit")));
+      assertFalse(Files.exists(site.root().resolve("bay/data/kits/called_off.aekit")));
 
       var refused = site.ask("kit.new");
       site.type("kitName", "during_a_turn");
@@ -921,13 +909,13 @@ class KitCommandsTest {
         return null;
       });
       site.awaitProblem(refused, "Wait for the agent to finish before creating a kit.");
-      assertFalse(Files.exists(site.root().resolve("data/kits/during_a_turn.aekit")));
+      assertFalse(Files.exists(site.root().resolve("bay/data/kits/during_a_turn.aekit")));
     }
   }
 
   @Test
   void theNameOfferedForANewKitIsNotOneThatIsTaken() throws Exception {
-    try (var site = open(Path.of("data/kits/new_kit.aekit"), TEXT)) {
+    try (var site = open(Path.of("bay/data/kits/new_kit.aekit"), TEXT)) {
       var dialog = site.ask("kit.new");
 
       assertEquals("new_kit_2", edt(() -> ((JTextField) named(dialog, "kitName")).getText()));
@@ -1052,6 +1040,14 @@ class KitCommandsTest {
 
   /// A trusted site with one kit, or none, over the real engine.
   private Opened open(Path kit, String text) throws Exception {
+    return open(kit, text, Map.of());
+  }
+
+  private Opened openLibrary(Map<String, String> files) throws Exception {
+    return open(null, null, files);
+  }
+
+  private Opened open(Path kit, String text, Map<String, String> library) throws Exception {
     var ae = TestEngine.runtime().resolve("ae");
     assumeTrue(Files.isExecutable(ae), "pinned runtime not present at " + ae);
     var root = Files.createDirectories(temporary.resolve("site")).toRealPath();
@@ -1065,13 +1061,19 @@ class KitCommandsTest {
         }
         """);
     if (kit != null) {
-      Files.createDirectories(root.resolve(kit).getParent());
-      Files.writeString(root.resolve(kit), text);
+      var original = root.resolve(Path.of("bay").relativize(kit));
+      Files.createDirectories(original.getParent());
+      Files.writeString(original, text);
     }
+    var lock = library.isEmpty()
+        ? "{\"components\":{},\"libraries\":{}}\n"
+        : KitTextEngineTest.library(root, library).lock();
+    Files.writeString(root.resolve("ae.lock"), lock);
+    WorldServeFixture.convert(ae, root);
     var preferences = new StudioPreferences(temporary.resolve("state/preferences.properties"));
     preferences.setEnginePath(ae);
     preferences.setSiteTrust(root, true);
-    var demo = DemoSite.openLocal(root);
+    var demo = DemoSite.openWorld(WorldServeFixture.scope(ae, root).inspection());
     var standIns = new StandIns();
     var view =
         edt(() -> {
@@ -1100,6 +1102,11 @@ class KitCommandsTest {
       implements AutoCloseable {
     Path root() {
       return demo.root();
+    }
+
+    Path libraryKit(String name) {
+      var folder = org.assemblyengine.studio.contracts.LibraryStore.folders(root(), true).get("fixture.halls");
+      return root().relativize(folder.resolve("data/kits").resolve(name));
     }
 
     /// Runs a command and gives the dialog it asks in.

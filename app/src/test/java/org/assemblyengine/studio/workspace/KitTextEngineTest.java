@@ -450,13 +450,13 @@ class KitTextEngineTest {
   }
 
   /// A library in the site's store, in the folder named for what it holds.
-  private record Library(Path folder, String digest) {
+  record Library(Path folder, String digest) {
     String lock() {
       return "{\"components\":{},\"libraries\":{\"fixture.halls\":\"sha256:" + digest + "\"}}\n";
     }
   }
 
-  private static Library library(Path site, Map<String, String> files) throws Exception {
+  static Library library(Path site, Map<String, String> files) throws Exception {
     var held = new TreeMap<>(files);
     held.put("library.json", "{\"uses\":[]}\n");
     // The engine's digest of a library: of the canonical list of its paths and their digests.
