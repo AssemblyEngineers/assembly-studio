@@ -29,7 +29,6 @@ import org.assemblyengine.studio.actions.CommandPaletteTest;
 import org.assemblyengine.studio.actions.StudioAction;
 import org.assemblyengine.studio.api.Contributions;
 import org.assemblyengine.studio.extensions.ModuleContext;
-import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.DialogScaffold;
@@ -76,14 +75,10 @@ class ModuleKitCommandsTest {
     write("data/kits/yard.aekit", YARD);
     write("data/kits/other.aekit", YARD.replace("kit yard", "kit other"));
     write("data/kits/broken.aekit", YARD.replace("s = stone", "s = stone q = rim"));
-    // The chooser lists a kit in a dot folder that isn't at the top of the site.
-    write("data/.old/kept.aekit", YARD.replace("kit yard", "kit kept"));
     write(".cache/hidden.aekit", YARD);
     write("data/a/b/c/d/e/f/g/deep.aekit", YARD);
     write("data/tables/rows.csv", "a\n");
     write("data/kits/huge.aekit", "#".repeat(1024 * 1024 + 1));
-    var outside = Files.writeString(temporary.resolve("outside.aekit"), YARD);
-    Files.createSymbolicLink(site.resolve("data/kits/away.aekit"), outside);
     write(
         "deck.ae",
         """
@@ -94,17 +89,14 @@ class ModuleKitCommandsTest {
         test_deck plain_deck {}
         """);
     var state = temporary.resolve("state");
-    var preferences = new StudioPreferences(state.resolve("preferences.properties"));
-    preferences.setEnginePath(ae);
-    ExtensionUiFixture.rememberConsent(site, state);
     standIns.fileDialog.set((title, shown) -> dialog.set(shown));
-    open = ExtensionUiFixture.openSite(site, preferences, Theme.DARK, ae, standIns);
+    open = ExtensionUiFixture.openWorld(site, state, Theme.DARK, ae, standIns);
     view = open.view();
     module = edt(() -> register(ExtensionUiFixture.extra(open, MODULE)));
-    awaitState(
-        () -> open.site().lsp().elements().stream().anyMatch(e -> e.name().equals("plain_deck")),
-        "the decks",
-        60);
+    var server = open.site().lsp();
+    org.assemblyengine.studio.lsp.EngineWaits.await(
+        server, () -> server.elements().stream().anyMatch(e -> e.name().equals("bay.plain_deck")),
+        java.time.Duration.ofSeconds(30), () -> "the decks: " + server.diagnostics());
   }
 
   @AfterEach
@@ -122,8 +114,8 @@ class ModuleKitCommandsTest {
     openOther();
     press("section");
     addSection("north");
-    assertTrue(text("data/kits/yard.aekit").contains("section north"));
-    assertEquals(YARD, Files.readString(site.resolve("data/kits/yard.aekit")), "not saved yet");
+    assertTrue(text("bay/data/kits/yard.aekit").contains("section north"));
+    assertEquals(YARD, Files.readString(site.resolve("bay/data/kits/yard.aekit")), "not saved yet");
 
     openOther();
     palette("section");
@@ -140,13 +132,13 @@ class ModuleKitCommandsTest {
     awaitTarget("yard.aekit");
 
     // The unsaved text is the kit's only copy, in one tab.
-    var text = text("data/kits/yard.aekit");
+    var text = text("bay/data/kits/yard.aekit");
     for (var name : List.of("north", "east", "south"))
       assertTrue(text.contains("section " + name), name);
-    assertEquals(1, tabs("data/kits/yard.aekit"));
-    assertEquals(YARD, Files.readString(site.resolve("data/kits/yard.aekit")));
+    assertEquals(1, tabs("bay/data/kits/yard.aekit"));
+    assertEquals(YARD, Files.readString(site.resolve("bay/data/kits/yard.aekit")));
     assertEquals(
-        YARD.replace("kit yard", "kit other"), text("data/kits/other.aekit"), "left alone");
+        YARD.replace("kit yard", "kit other"), text("bay/data/kits/other.aekit"), "left alone");
   }
 
   @Test
@@ -160,7 +152,7 @@ class ModuleKitCommandsTest {
       return null;
     });
     awaitTarget("yard.aekit");
-    assertEquals(YARD, text("data/kits/yard.aekit"));
+    assertEquals(YARD, text("bay/data/kits/yard.aekit"));
     assertEquals(2, edt(() -> view.kitPanes().editors().size()));
   }
 
@@ -199,12 +191,15 @@ class ModuleKitCommandsTest {
       dialog.get().primaryButton().doClick(0);
       return null;
     });
-    awaitState(() -> Files.exists(site.resolve("data/kits/mine.aekit")), "the copy", 30);
+    awaitState(() -> Files.exists(site.resolve("bay/data/kits/mine.aekit")), "the copy", 30);
     awaitTarget("mine.aekit");
   }
 
   @Test
   void aKitStudiosChooserWouldNotOpenIsRefusedWithASentence() throws Exception {
+    write("bay/data/.old/kept.aekit", YARD.replace("kit yard", "kit kept"));
+    var outside = Files.writeString(temporary.resolve("outside.aekit"), YARD);
+    Files.createSymbolicLink(site.resolve("bay/data/kits/away.aekit"), outside);
     // Seen without searching the site, so the module has the sentence as its own reason too.
     var known =
         Map.of(
@@ -224,20 +219,17 @@ class ModuleKitCommandsTest {
             "../../outside.aekit", "There’s no kit ../../outside.aekit in this site.",
             "../.cache/hidden.aekit", "There’s no kit ../.cache/hidden.aekit in this site.",
             "a/b/c/d/e/f/g/deep.aekit", "There’s no kit a/b/c/d/e/f/g/deep.aekit in this site.",
-            "kits/huge.aekit", "Studio couldn’t read data/kits/huge.aekit.");
+            "kits/huge.aekit", "Studio couldn’t read bay/data/kits/huge.aekit.");
     for (var refusal : searched.entrySet()) assertRefused(refusal.getKey(), refusal.getValue());
     // An absolute path is no name a design writes.
     var absolute = temporary.resolve("outside.aekit").toString();
     ask("kit.open", absolute);
     awaitStatus("There’s no kit " + absolute + " in this site.");
 
-    // A link that leads out of the site is listed, and refused by the read, as in the chooser.
-    ask("kit.open", "kits/away.aekit");
-    awaitState(() -> status().startsWith("Studio couldn’t read"), "the link’s refusal", 30);
+    // A world excludes linked and hidden paths from the kit chooser.
+    assertRefused("kits/away.aekit", "There’s no kit kits/away.aekit in this site.");
+    assertRefused(".old/kept.aekit", "There’s no kit .old/kept.aekit in this site.");
     assertEquals(List.of(), panes());
-
-    ask("kit.open", ".old/kept.aekit");
-    awaitKit("kept.aekit");
 
     // A file that reads with findings opens to them, and takes no section.
     ask("kit.new-section", "kits/broken.aekit");
@@ -263,7 +255,7 @@ class ModuleKitCommandsTest {
       return null;
     });
     // Longer than any of the three would take to say or show something.
-    openFromStudio("data/kits/broken.aekit");
+    openFromStudio("bay/data/kits/broken.aekit");
     assertEquals(List.of("Kit broken.aekit"), panes());
     assertEquals(null, dialog.get());
     assertTrue(!status().contains("nowhere"), status());
@@ -306,7 +298,7 @@ class ModuleKitCommandsTest {
   private void select(String element, String kit) throws Exception {
     awaitState(
         () -> {
-          view.reveal(element);
+          view.reveal("bay." + element);
           return kit(module).equals(Optional.of(kit));
         },
         "the kit of " + element,
@@ -405,11 +397,11 @@ class ModuleKitCommandsTest {
       asked.primaryButton().doClick(0);
       return null;
     });
-    awaitState(() -> read("data/kits/yard.aekit").contains("section " + name), name, 30);
+    awaitState(() -> read("bay/data/kits/yard.aekit").contains("section " + name), name, 30);
   }
 
   private void openOther() throws Exception {
-    openFromStudio("data/kits/other.aekit");
+    openFromStudio("bay/data/kits/other.aekit");
   }
 
   private void openFromStudio(String file) throws Exception {
