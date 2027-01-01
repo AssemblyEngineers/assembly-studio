@@ -220,7 +220,8 @@ class RealAgentReviewTest {
     assertTrue(
         edt(() ->
             note.isVisible()
-                && note.getText().startsWith("You changed bay/grade.ae while the agent was working.")));
+                && note.getText()
+                    .startsWith("You changed bay/grade.ae while the agent was working.")));
     for (String action :
         List.of(
             "proposal.accept-file", "proposal.reject-file", "proposal.accept", "proposal.reject")) {

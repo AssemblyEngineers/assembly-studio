@@ -95,8 +95,10 @@ class ModuleKitCommandsTest {
     module = edt(() -> register(ExtensionUiFixture.extra(open, MODULE)));
     var server = open.site().lsp();
     org.assemblyengine.studio.lsp.EngineWaits.await(
-        server, () -> server.elements().stream().anyMatch(e -> e.name().equals("bay.plain_deck")),
-        java.time.Duration.ofSeconds(30), () -> "the decks: " + server.diagnostics());
+        server,
+        () -> server.elements().stream().anyMatch(e -> e.name().equals("bay.plain_deck")),
+        java.time.Duration.ofSeconds(30),
+        () -> "the decks: " + server.diagnostics());
   }
 
   @AfterEach

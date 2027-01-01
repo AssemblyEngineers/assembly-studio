@@ -42,7 +42,6 @@ import org.assemblyengine.studio.TestEngine;
 import org.assemblyengine.studio.actions.Actions;
 import org.assemblyengine.studio.cli.MutationRuns;
 import org.assemblyengine.studio.demo.DemoSite;
-import org.assemblyengine.studio.lsp.WorldServeFixture;
 import org.assemblyengine.studio.documents.NewKitFile;
 import org.assemblyengine.studio.kits.Kit;
 import org.assemblyengine.studio.kits.KitChanges;
@@ -50,6 +49,7 @@ import org.assemblyengine.studio.kits.KitDetails;
 import org.assemblyengine.studio.kits.KitUses;
 import org.assemblyengine.studio.kits.KitView;
 import org.assemblyengine.studio.lsp.LanguageServer;
+import org.assemblyengine.studio.lsp.WorldServeFixture;
 import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
@@ -558,8 +558,13 @@ class KitCommandsTest {
   @Test
   void theWayToCopyALibraryKitFollowsWhyNewKitCantRun() throws Exception {
     var empty = TEXT.substring(0, TEXT.indexOf("section low")).replace("kit wall", "kit bare");
-    try (var site = openLibrary(Map.of("data/kits/deck.aekit", TEXT.replace("kit wall", "kit deck"),
-        "data/kits/bare.aekit", empty))) {
+    try (var site =
+        openLibrary(
+            Map.of(
+                "data/kits/deck.aekit",
+                TEXT.replace("kit wall", "kit deck"),
+                "data/kits/bare.aekit",
+                empty))) {
       var grid = site.libraryKit("deck.aekit");
       var bare = site.libraryKit("bare.aekit");
       // A review that is open, as far as New kit asks.
@@ -617,7 +622,8 @@ class KitCommandsTest {
 
   @Test
   void aLibrarysKitRefusesEveryChangeAndNewKitCopiesIt() throws Exception {
-    try (var site = openLibrary(Map.of("data/kits/deck.aekit", TEXT.replace("kit wall", "kit deck")))) {
+    try (var site =
+        openLibrary(Map.of("data/kits/deck.aekit", TEXT.replace("kit wall", "kit deck")))) {
       var held = site.libraryKit("deck.aekit");
       edt(() -> site.view.kitPanes().openKit(held, true));
       awaitState(() -> !site.view.kitPanes().editors().isEmpty(), "the library kit's grid", 30);
@@ -1065,9 +1071,10 @@ class KitCommandsTest {
       Files.createDirectories(original.getParent());
       Files.writeString(original, text);
     }
-    var lock = library.isEmpty()
-        ? "{\"components\":{},\"libraries\":{}}\n"
-        : KitTextEngineTest.library(root, library).lock();
+    var lock =
+        library.isEmpty()
+            ? "{\"components\":{},\"libraries\":{}}\n"
+            : KitTextEngineTest.library(root, library).lock();
     Files.writeString(root.resolve("ae.lock"), lock);
     WorldServeFixture.convert(ae, root);
     var preferences = new StudioPreferences(temporary.resolve("state/preferences.properties"));
@@ -1105,7 +1112,9 @@ class KitCommandsTest {
     }
 
     Path libraryKit(String name) {
-      var folder = org.assemblyengine.studio.contracts.LibraryStore.folders(root(), true).get("fixture.halls");
+      var folder =
+          org.assemblyengine.studio.contracts.LibraryStore.folders(root(), true)
+              .get("fixture.halls");
       return root().relativize(folder.resolve("data/kits").resolve(name));
     }
 
