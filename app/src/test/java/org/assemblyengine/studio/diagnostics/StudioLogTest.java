@@ -54,7 +54,16 @@ class StudioLogTest {
     assertTrue(ended.errors().startsWith("The log has started."), ended.errors());
     assertFalse(ended.errors().contains(home.toString()), ended.errors());
     var log = log();
-    for (var text : List.of("out ~/", "err password=[removed]", "logger ~/", "in ~/", "trace ~/")) {
+    for (var text :
+        List.of(
+            "out ~/",
+            "err password=[removed]",
+            "logger ~/",
+            "in ~/",
+            "trace ~/",
+            "split token",
+            "number 7",
+            "stdout: 8")) {
       assertTrue(log.contains(text), () -> text + " is missing in " + log);
     }
     assertFalse(log.contains(home.toString()), log);

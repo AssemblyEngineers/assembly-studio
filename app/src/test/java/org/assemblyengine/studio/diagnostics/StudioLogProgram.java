@@ -28,5 +28,14 @@ final class StudioLogProgram {
     System.err.println("err password=made-up-key");
     System.getLogger("program").log(Level.WARNING, "logger " + file, new IOException("in " + file));
     new IOException("trace " + file).printStackTrace();
+    // The key is on the line after its name, also where a long text is written in several parts.
+    new IOException("split token:\nmade-up-key").printStackTrace();
+    for (int length = 8_100; length < 8_200; length++) {
+      var failure = new IOException("x".repeat(length) + " token:\nmade-up-key");
+      failure.printStackTrace();
+      System.getLogger("program").log(Level.WARNING, "long", failure);
+    }
+    System.out.printf("number %d%n", 7);
+    System.out.println(8);
   }
 }

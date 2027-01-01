@@ -4,37 +4,79 @@ import java.io.ByteArrayOutputStream;
 import java.io.OutputStream;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
 import org.slf4j.Logger;
 
-/// Puts each line that is printed in the log, where private details are masked.
+/// Puts what is printed in the log, where private details are masked.
 ///
-/// A flush does nothing, because a line reaches the log only whole: masking can't recognize half a
-/// path or half a key.
-final class PrintedLines extends OutputStream {
-  // Far above any real line. It only keeps output without line ends from filling the memory.
-  private static final int LONGEST_LINE = 1 << 20;
+/// Masking looks at one log entry at a time, and a key can stand on the line after its name. So a
+/// text that is printed in one call becomes one entry, however many lines it has. Bytes that are
+/// written directly, as Java's console handler does, wait for a flush, as they do in Java's own
+/// standard output. A line without its end waits for the rest, because masking can't recognize half
+/// a path or half a key.
+final class PrintedLines extends PrintStream {
+  // Far above any real text. It only keeps output without line ends from filling the memory.
+  private static final int LONGEST_TEXT = 1 << 20;
+
+  private static final byte[] LINE_END = System.lineSeparator().getBytes(StandardCharsets.UTF_8);
 
   private final Logger logger;
-  private final ByteArrayOutputStream line = new ByteArrayOutputStream();
+  private final ByteArrayOutputStream waiting = new ByteArrayOutputStream();
 
-  private PrintedLines(Logger logger) {
+  PrintedLines(Logger logger) {
+    super(OutputStream.nullOutputStream(), false, StandardCharsets.UTF_8);
     this.logger = logger;
   }
 
-  /// A stream that logs what is printed to it.
-  static PrintStream stream(Logger logger) {
-    return new PrintStream(new PrintedLines(logger), false, StandardCharsets.UTF_8);
+  @Override
+  public void print(String text) {
+    var printed = String.valueOf(text);
+    synchronized (this) {
+      add(printed.getBytes(StandardCharsets.UTF_8));
+      if (printed.endsWith("\n")) logWholeLines();
+    }
+  }
+
+  @Override
+  public void print(Object value) {
+    print(String.valueOf(value));
   }
 
   @Override
   public synchronized void write(int value) {
-    if (value == '\n' || line.size() == LONGEST_LINE) log();
-    if (value != '\n') line.write(value);
+    add(new byte[] {(byte) value});
   }
 
-  private void log() {
-    var text = line.toString(StandardCharsets.UTF_8).stripTrailing();
-    line.reset();
+  /// Also gets the line end of every `println`, in a call of its own, which completes the text.
+  @Override
+  public synchronized void write(byte[] bytes, int offset, int length) {
+    var written = Arrays.copyOfRange(bytes, offset, offset + length);
+    add(written);
+    if (Arrays.equals(written, LINE_END)) logWholeLines();
+  }
+
+  @Override
+  public synchronized void flush() {
+    logWholeLines();
+  }
+
+  private void add(byte[] bytes) {
+    waiting.writeBytes(bytes);
+    if (waiting.size() > LONGEST_TEXT) log(waiting.size());
+  }
+
+  private void logWholeLines() {
+    var bytes = waiting.toByteArray();
+    int end = bytes.length;
+    while (end > 0 && bytes[end - 1] != '\n') end--;
+    if (end > 0) log(end);
+  }
+
+  private void log(int end) {
+    var bytes = waiting.toByteArray();
+    waiting.reset();
+    waiting.write(bytes, end, bytes.length - end);
+    var text = new String(bytes, 0, end, StandardCharsets.UTF_8).stripTrailing();
     if (!text.isEmpty()) logger.info(text);
   }
 }
