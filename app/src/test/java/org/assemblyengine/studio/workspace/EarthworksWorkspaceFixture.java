@@ -61,6 +61,13 @@ record EarthworksWorkspaceFixture(EarthworksSite fixture, StudioPreferences pref
     return new EarthworksWorkspaceFixture(fixture, fixture.preferences(temporary.resolve("state")));
   }
 
+  /// The same site, opened as it is by the last Engine that serves one.
+  EarthworksWorkspaceFixture withOldSiteEngine() throws IOException {
+    var old = fixture.withOldSiteEngine();
+    preferences.setEnginePath(old.engine());
+    return new EarthworksWorkspaceFixture(old, preferences);
+  }
+
   /// Apply any changes to the fixture before opening. Reopening the same world only inspects it.
   DemoSite world() throws IOException {
     return world(fixture);

@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import java.io.IOException;
 import java.io.InterruptedIOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
@@ -27,6 +28,7 @@ import org.junit.jupiter.api.io.TempDir;
 class NewWorldTest {
   private static final Point MIN = new Point(0, -1, 0);
   private static final Point MAX = new Point(15, 15, 15);
+  private static final Point MAX_NETHER = new Point(4, 255, 20);
   private static final Assembly BAY = new Assembly("bay", "minecraft:overworld", MIN, MAX);
   private static final String INSPECTION =
       """
@@ -145,12 +147,11 @@ class NewWorldTest {
   }
 
   @Test
-  void thePinnedLegacyEngineCannotOpenTheNewWorld() throws IOException {
-    var runtime = TestEngine.runtime();
+  void theEngineForOldSitesCannotOpenTheNewWorld() throws IOException {
+    var runtime = TestEngine.oldSiteRuntime();
     assumeTrue(
-        runtime.endsWith("9fc6bcc4c27d2eb00dce095c9c89d367d05639c3")
-            || runtime.endsWith("89f8e41470391c6c3c0564757ded437f174ef46b"));
-    assumeTrue(Files.isExecutable(runtime.resolve("ae")));
+        Files.isExecutable(runtime.resolve("ae")),
+        "run :app:installOldSiteEngine, no Engine at " + runtime);
     var request = world();
     var creation = request.creation(Engine.of(runtime));
     var refusal = assertThrows(IOException.class, creation::create);
@@ -159,13 +160,46 @@ class NewWorldTest {
   }
 
   @Test
-  void realEngineCreatesTheReviewedFilesWhenSupplied() throws IOException {
-    var runtime = System.getenv("AE_WORLD_CREATE_RUNTIME");
-    assumeTrue(runtime != null && !runtime.isBlank());
+  void thePinnedEngineCreatesTheReviewedFiles() throws IOException {
     var request = world();
-    var opened = request.creation(Engine.of(Path.of(runtime))).create();
+    var opened = request.creation(Engine.of(pinnedEngine())).create();
     assertEquals(BAY, opened.assembly());
     for (var file : request.files()) assertEquals(file.text(), Files.readString(file.path()));
+  }
+
+  @Test
+  void thePinnedEnginesFormatterLeavesTheReviewedFilesAsTheyAre() throws Exception {
+    var ae = pinnedEngine().resolve("ae").toString();
+    var far = new Point(-29_999_984, -2_032, -29_999_984);
+    var farther = new Point(-29_999_000, 2_031, -29_999_000);
+    for (var assembly :
+        List.of(
+            BAY,
+            new Assembly("nether_bay", "minecraft:the_nether", new Point(-3, 0, 10), MAX_NETHER),
+            new Assembly("far_bay", "minecraft:overworld", far, farther))) {
+      var request = new NewWorld(temporary.toRealPath().resolve(assembly.name()), "hall", assembly);
+      for (var file : request.files()) {
+        Files.createDirectories(file.path().getParent());
+        Files.writeString(file.path(), file.text());
+      }
+      var process =
+          new ProcessBuilder(ae, "--json", "fmt")
+              .directory(request.root().toFile())
+              .redirectErrorStream(true)
+              .start();
+      var output = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+      assertEquals(0, process.waitFor(), output);
+      assertTrue(output.contains("\"rewritten\":[]"), "canonical already: " + output);
+      for (var file : request.files()) assertEquals(file.text(), Files.readString(file.path()));
+    }
+  }
+
+  private static Path pinnedEngine() {
+    var runtime = TestEngine.runtime();
+    assumeTrue(
+        Files.isExecutable(runtime.resolve("ae")),
+        "run :app:installEngine, no Engine at " + runtime);
+    return runtime;
   }
 
   @Test

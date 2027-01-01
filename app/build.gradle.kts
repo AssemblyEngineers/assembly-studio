@@ -80,14 +80,9 @@ tasks.register("studioJavaHome") { dependsOn(":studioJavaHome") }
 val engineCheckout: Provider<String> = providers.gradleProperty("engineCheckout")
     .orElse(providers.environmentVariable("AE_ENGINE_CHECKOUT"))
     .orElse(rootProject.file("../assembly-engine").absolutePath)
-val installEngine = tasks.register<Exec>("installEngine") {
-    group = "distribution"
-    description = "Installs the pinned Engine revision as Studio's default engine."
+fun Exec.installsEngine(pin: String, runtimes: Provider<String>) {
     val toolchain = javaToolchains.launcherFor(java.toolchain)
     val checkout = engineCheckout
-    val runtimes = providers.gradleProperty("engineRuntimes")
-        .orElse(providers.environmentVariable("AE_STUDIO_RUNTIMES"))
-        .orElse(System.getProperty("user.home") + "/.config/assembly-studio/runtimes")
     val work = layout.buildDirectory.dir("engine-install")
     workingDir = rootProject.projectDir
     // Unbuffered, so "Building Engine" shows when the build starts, not when it ends.
@@ -100,7 +95,7 @@ val installEngine = tasks.register<Exec>("installEngine") {
         } catch (missing: Exception) {
             ""
         }
-        listOf("--runtimes", runtimes.get(), "--engine-repo", checkout.get(),
+        listOf("--pin", pin, "--runtimes", runtimes.get(), "--engine-repo", checkout.get(),
             "--java-home", java, "--work", work.get().asFile.path)
     })
     // The script's one-line message becomes the failure, instead of Gradle's exit code message.
@@ -112,6 +107,23 @@ val installEngine = tasks.register<Exec>("installEngine") {
             throw GradleException(errors.toString().trim().ifEmpty { "Could not install the engine." })
         }
     }
+}
+
+val studioFolder = System.getProperty("user.home") + "/.config/assembly-studio"
+val installEngine = tasks.register<Exec>("installEngine") {
+    group = "distribution"
+    description = "Installs the pinned Engine revision as Studio's default engine."
+    installsEngine("runtime-revision", providers.gradleProperty("engineRuntimes")
+        .orElse(providers.environmentVariable("AE_STUDIO_RUNTIMES"))
+        .orElse("$studioFolder/runtimes"))
+}
+
+// The last Engine that serves a site.ae folder, for the tests of such a folder. It has a folder of
+// its own, since Studio takes the newest engine in the runtimes folder for its default.
+tasks.register<Exec>("installOldSiteEngine") {
+    group = "verification"
+    description = "Installs the last Engine that serves a site.ae folder, which some tests need."
+    installsEngine("old-site-revision", provider { "$studioFolder/test-runtimes" })
 }
 
 // Existing build scripts can still request the distribution from the old task path.

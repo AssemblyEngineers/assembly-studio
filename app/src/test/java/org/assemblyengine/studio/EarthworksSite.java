@@ -5,8 +5,10 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.util.List;
 import java.util.Optional;
+import java.util.regex.Pattern;
 import org.assemblyengine.studio.settings.StudioPreferences;
 
 /// A disposable copy of the pinned Earthworks site.
@@ -14,6 +16,8 @@ public record EarthworksSite(Path site, Path engine, String studioModuleDigest) 
   private static final String ID = "earthworks";
   private static final String FIXTURE_OVERRIDE = "AE_EARTHWORKS_FIXTURE";
   private static final String COMPONENT_OVERRIDE = "AE_EARTHWORKS_COMPONENT";
+  private static final Pattern VANILLA_LOCK =
+      Pattern.compile("(\"vanilla_1_20_1\"\\s*:\\s*\"sha256:)[0-9a-f]{64}(?=\")");
 
   public enum Contents {
     SAVED,
@@ -95,6 +99,30 @@ public record EarthworksSite(Path site, Path engine, String studioModuleDigest) 
     assumeTrue(executable, message);
     var site = FixtureSite.copy(source, destination, contents::includes);
     return new EarthworksSite(site, engine, component.sha256());
+  }
+
+  /// This site with the last Engine that serves the `site.ae` it holds. Without it the site has to
+  /// be converted to a world before an engine opens it.
+  ///
+  /// The fixture may lock a vanilla component that is newer than that Engine and that it cannot
+  /// load. The site gets the one the Engine ships, as it had when that Engine was last used on it.
+  public EarthworksSite withOldSiteEngine() throws IOException {
+    var old = TestEngine.oldSiteRuntime().resolve("ae").toAbsolutePath().normalize();
+    assumeTrue(Files.isExecutable(old), "run :app:installOldSiteEngine, no Engine at " + old);
+    lockVanilla(old.resolveSibling("packs/vanilla-1.20.1/vanilla-1.20.1.jar"));
+    return new EarthworksSite(site, old, studioModuleDigest);
+  }
+
+  private void lockVanilla(Path jar) throws IOException {
+    var digest = FixtureSite.sha256(jar);
+    var lock = site.resolve("ae.lock");
+    var entry = VANILLA_LOCK.matcher(Files.readString(lock));
+    if (!entry.find()) throw new IOException("No vanilla component is locked in " + lock);
+    Files.copy(
+        jar,
+        site.resolve(".ae/components").resolve(digest + ".jar"),
+        StandardCopyOption.REPLACE_EXISTING);
+    Files.writeString(lock, entry.replaceFirst("$1" + digest));
   }
 
   public StudioPreferences preferences(Path state) throws IOException {

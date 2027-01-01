@@ -438,7 +438,9 @@ class RealSolveOutOfDateWorkspaceTest {
     until("review the result", () -> reason(ACCEPT) == null && !busy());
     assertEquals(source, Files.readString(site.resolve(file)));
     runWhenAvailable(ACCEPT);
-    until("write the solution", () -> Files.exists(site.resolve("bay/data/solved/a.solution")));
+    // Accept writes the design after the solution, so the solution's file is not the end of it.
+    until("accept the solution", () -> statusText().contains("Solve accepted."));
+    assertTrue(Files.exists(site.resolve("bay/data/solved/a.solution")));
     assertTrue(Files.readString(site.resolve(file)).contains("protection a_guard {"));
   }
 

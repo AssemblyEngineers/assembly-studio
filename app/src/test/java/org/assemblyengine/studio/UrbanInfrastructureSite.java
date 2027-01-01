@@ -1,8 +1,13 @@
 package org.assemblyengine.studio;
 
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
+
 import java.io.IOException;
+import java.lang.module.ModuleDescriptor.Version;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Optional;
+import java.util.jar.JarFile;
 import org.assemblyengine.studio.settings.StudioPreferences;
 
 /// A disposable copy of Urban Infrastructure's offline fixture site, which pins Urban
@@ -17,6 +22,40 @@ public record UrbanInfrastructureSite(
     return copyTo(
         destination,
         FixtureSite.sibling("urban_infrastructure", VARIABLE, "assembly-urban-infrastructure"));
+  }
+
+  /// As [#copyTo(Path)], for a test of behavior that Urban Infrastructure has since `oldest`. An
+  /// older fixture skips the test and says so, or fails it when the variable names that fixture.
+  public static UrbanInfrastructureSite copyTo(Path destination, Version oldest)
+      throws IOException {
+    return copyTo(
+        destination,
+        oldest,
+        FixtureSite.sibling("urban_infrastructure", VARIABLE, "assembly-urban-infrastructure"));
+  }
+
+  static UrbanInfrastructureSite copyTo(Path destination, Version oldest, FixtureSite urban)
+      throws IOException {
+    var source = urban.built(false);
+    var found = version(urban.pinned(source, true).orElseThrow().jar());
+    if (found.isEmpty() || found.get().compareTo(oldest) < 0) {
+      var older =
+          "This test needs Urban Infrastructure %s or newer, and the fixture at %s holds %s. Build it again with ./gradlew fixtureSite."
+              .formatted(
+                  oldest, source, found.map(Version::toString).orElse("one without a version"));
+      assumeTrue(urban.named(), older);
+      throw new IOException(older);
+    }
+    return copyTo(destination, urban);
+  }
+
+  /// The version a component's build writes in its manifest, which the first builds did not do.
+  private static Optional<Version> version(Path jar) throws IOException {
+    try (var component = new JarFile(jar.toFile())) {
+      return Optional.ofNullable(component.getManifest())
+          .map(manifest -> manifest.getMainAttributes().getValue("Implementation-Version"))
+          .map(Version::parse);
+    }
   }
 
   static UrbanInfrastructureSite copyTo(Path destination, FixtureSite urban) throws IOException {

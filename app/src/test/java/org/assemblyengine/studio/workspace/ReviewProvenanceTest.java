@@ -782,7 +782,10 @@ class ReviewProvenanceTest {
   }
 
   private void open(ReviewEngineReplies replies) throws Exception {
-    // Only the reply-controlling proxy uses the original layout. Normal startup opens a world.
+    // The proxy that holds back a reply cannot stand in for a world's Engine session yet. Its cases
+    // use a site.ae folder and the last Engine that serves one until it can. The others open a
+    // world.
+    if (replies != null) fixture = fixture.withOldSiteEngine();
     var model = replies == null ? fixture.world() : DemoSite.openLocal(fixture.site());
     if (replies == null) {
       design = EarthworksWorkspaceFixture.WORLD_DESIGN;

@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.fail;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import java.io.IOException;
+import java.lang.module.ModuleDescriptor.Version;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -57,6 +58,10 @@ class RealSnowAfterSolveTest {
   private static final List<Integer> ROW = List.of(2, 6, 10, 14);
 
   @TempDir Path temporary;
+
+  /// Solve is offered over snow on built posts since this version of Urban Infrastructure.
+  private static final Version SNOW_AFTER_SOLVE = Version.parse("0.2.0");
+
   private WorkspaceView view;
   private LanguageServer engine;
   private Path ae;
@@ -131,7 +136,7 @@ class RealSnowAfterSolveTest {
   private void open() throws Exception {
     ae = TestEngine.runtime().resolve("ae").toAbsolutePath().normalize();
     assumeTrue(Files.isExecutable(ae), "pinned runtime absent at " + ae);
-    var fixture = UrbanInfrastructureSite.copyTo(temporary.resolve("site"));
+    var fixture = UrbanInfrastructureSite.copyTo(temporary.resolve("site"), SNOW_AFTER_SOLVE);
     site = fixture.site().toRealPath();
     // The fixture's own elements have nothing to do with these posts.
     try (var files = Files.list(site)) {
