@@ -2,6 +2,7 @@ package org.assemblyengine.studio.workspace;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
@@ -12,7 +13,6 @@ import java.awt.Container;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
-import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.Callable;
 import java.util.concurrent.TimeUnit;
@@ -21,15 +21,18 @@ import javax.swing.JTextArea;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.EarthworksSite;
 import org.assemblyengine.studio.RealTerrainFixture;
+import org.assemblyengine.studio.cli.CommandReport;
 import org.assemblyengine.studio.cli.Engine;
-import org.assemblyengine.studio.cli.Invocation;
-import org.assemblyengine.studio.cli.ProcessRunner;
+import org.assemblyengine.studio.cli.PlanEvents;
+import org.assemblyengine.studio.cli.PlanGeneration;
 import org.assemblyengine.studio.cli.RenderGeneration;
 import org.assemblyengine.studio.cli.SiteCommandOwnership;
 import org.assemblyengine.studio.json.Json;
+import org.assemblyengine.studio.lsp.WorldServeFixture;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.RenderPanel;
+import org.assemblyengine.studio.workspace.site.SiteScope;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -44,6 +47,7 @@ class RenderCameraLiveTest {
   @TempDir Path temp;
 
   private Path site;
+  private SiteScope scope;
   private Engine engine;
   private Path archive;
   private String plan;
@@ -56,16 +60,18 @@ class RenderCameraLiveTest {
     var earthworks = EarthworksSite.copyTo(temp.resolve("site"));
     site = earthworks.site();
     engine = Engine.of(earthworks.engine());
+    WorldServeFixture.convert(engine.executable(), site);
+    scope = WorldServeFixture.scope(engine.executable(), site);
     plan = makePlan();
     renderDefault();
     panel =
         edt(() -> {
           StudioTheme.install(Theme.DARK);
           var created = new RenderPanel(null, id -> {});
-          created.useSite(site);
+          created.useWorld(scope.world());
           created.onCameraRun(
               new RenderCameraRuns(
-                  site, () -> Optional.of(engine), () -> archive, new SiteCommandOwnership()));
+                  scope, () -> Optional.of(engine), () -> archive, new SiteCommandOwnership()));
           return created;
         });
   }
@@ -81,7 +87,7 @@ class RenderCameraLiveTest {
 
   @Test
   void movingTheCameraDrawsTheCameraImageBesideTheDefaultImage() throws Exception {
-    var renders = site.resolve(".ae/plans").resolve(plan).resolve("renders");
+    var renders = site.resolve(".ae-world/plans").resolve(plan).resolve("renders");
     byte[] defaultImage = Files.readAllBytes(renders.resolve("iso.after.png"));
     edt(() -> panel.showPlan(plan)).get(30, TimeUnit.SECONDS);
     await(() -> panel.cameraUnavailable(ORBIT_RIGHT) == null);
@@ -113,7 +119,7 @@ class RenderCameraLiveTest {
 
   @Test
   void aBrokenRendersFolderIsRefusedInPlainWords() throws Exception {
-    var renders = site.resolve(".ae/plans").resolve(plan).resolve("renders");
+    var renders = site.resolve(".ae-world/plans").resolve(plan).resolve("renders");
     edt(() -> panel.showPlan(plan)).get(30, TimeUnit.SECONDS);
     await(() -> panel.cameraUnavailable(ORBIT_RIGHT) == null);
     // A listed image that is gone breaks a rule of the folder, which a default run would repair.
@@ -132,20 +138,14 @@ class RenderCameraLiveTest {
   }
 
   private String makePlan() throws Exception {
-    var snapshot = digest(EarthworksSite.inputFile(site.resolve(".ae/snapshots")));
-    var registry = digest(EarthworksSite.inputFile(site.resolve(".ae/registry")));
+    var snapshot = digest(EarthworksSite.inputFile(site.resolve(".ae-world/snapshots")));
+    var registry = digest(EarthworksSite.inputFile(site.resolve(".ae-world/registry")));
     var invocation =
-        new Invocation(
-            engine.executable(),
-            site,
-            List.of("--json", "plan", "--snapshot", snapshot, "--registry", registry),
-            engine);
-    var result = new ProcessRunner(1 << 20).run(invocation);
-    if (!(result instanceof ProcessRunner.Completed completed))
-      throw new AssertionError("plan did not complete: " + result);
-    String last = completed.stdout().strip().lines().reduce((a, b) -> b).orElseThrow();
-    var finished = (Map<?, ?>) Json.parse(last);
-    return (String) finished.get("plan_id");
+        PlanGeneration.invocation(engine.executable(), site, snapshot, registry, "", scope.world())
+            .with(engine);
+    var report = new PlanGeneration(scope.inspection()).run(invocation);
+    var planned = assertInstanceOf(CommandReport.Plan.class, report.observation(), report::summary);
+    return assertInstanceOf(PlanEvents.Finished.class, planned.result(), report::summary).planId();
   }
 
   private void renderDefault() {
@@ -153,6 +153,7 @@ class RenderCameraLiveTest {
       var invocation =
           RenderGeneration.invocation(
                   engine.executable(), site, plan, archive.toString(), view, "after")
+              .inWorld(scope.inspection())
               .with(engine);
       var outcome = new RenderGeneration().runOutcome(invocation);
       assertTrue(outcome.rendered(), outcome.report().summary());
