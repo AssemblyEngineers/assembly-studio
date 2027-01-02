@@ -11,7 +11,7 @@ import org.assemblyengine.studio.json.Json;
 /// pending path and operation shown to the user must still match at launch. A finish event alone
 /// cannot clear the workspace's settlement notice.
 public final class WorldSettlement {
-  private final ProcessRunner runner = new ProcessRunner(1024 * 1024);
+  private final ProcessRunner runner = new ProcessRunner(ProcessRunner.EVENTS_LIMIT);
   private final WorldInspect inspect = new WorldInspect();
   private volatile boolean cancelled;
   private final Invocation invocation;

@@ -16,7 +16,7 @@ import org.jspecify.annotations.Nullable;
 public final class PlanGeneration {
   private static final String UNCERTAIN =
       "Local plan files or protections may have been partially changed. Inspect them before retrying.";
-  private final ProcessRunner runner = new ProcessRunner(1024 * 1024);
+  private final ProcessRunner runner = new ProcessRunner(ProcessRunner.EVENTS_LIMIT);
 
   private final WorldInspection.@Nullable World inspection;
   private final WorldInspect inspect = new WorldInspect();

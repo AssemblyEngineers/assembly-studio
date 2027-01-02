@@ -10,6 +10,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.OptionalInt;
+import java.util.StringJoiner;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -73,6 +74,45 @@ class PlanGenerationTest {
         plan.run(PlanGeneration.invocation(executable, temp.resolve("missing"), "a", "b", ""))
             .summary()
             .contains("working directory"));
+  }
+
+  /// Each finished element adds a finding, so a large design says more than 1 MB.
+  @Test
+  void readsAPlanThatSaysMoreThanAMegabyte() throws Exception {
+    String id = "p-0123456789abcdef";
+    int count = 2_000;
+    var findings = new StringJoiner(",");
+    for (int i = 0; i < count; i++)
+      findings.add(
+          "{\"cause\":\"nothing_written\",\"code\":\"AE5007\",\"message\":\""
+              + "every cell is in place ".repeat(40)
+              + "\",\"name\":\"box-"
+              + i
+              + "\"}");
+    var output = temp.resolve("output");
+    Files.writeString(
+        output,
+        "{\"event\":\"started\",\"command\":\"plan\",\"snapshot\":\"abc\",\"registry\":\"def\"}\n"
+            + "{\"event\":\"finished\",\"plan_id\":\""
+            + id
+            + "\",\"path\":\".ae/plans/"
+            + id
+            + "\",\"findings\":["
+            + findings
+            + "]}\n");
+    assertTrue(Files.size(output) > 1024 * 1024);
+    var executable = temp.resolve("ae");
+    Files.writeString(executable, "#!/bin/sh\ncat '" + output + "'\n");
+    assertTrue(executable.toFile().setExecutable(true));
+
+    var report =
+        new PlanGeneration().run(PlanGeneration.invocation(executable, temp, "abc", "def", ""));
+
+    var observation = assertInstanceOf(CommandReport.Plan.class, report.observation());
+    var finished = assertInstanceOf(PlanEvents.Finished.class, observation.result());
+    assertEquals(id, finished.planId());
+    assertEquals(count, finished.findings().size());
+    assertEquals(Files.readString(output), report.stdout());
   }
 
   /// The plan's manifest says whether it releases an element. Without a release, an element whose

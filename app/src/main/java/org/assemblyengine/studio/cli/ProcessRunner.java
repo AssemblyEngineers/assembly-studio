@@ -212,6 +212,11 @@ public final class ProcessRunner {
   private record CapturedStreams(Capture out, Capture err) {}
 
   static final int DESCENDANT_LIMIT = 256;
+
+  /// The limit for a command whose events grow with the design, since each element can add a
+  /// finding. Studio stops a command that passes it, so it only guards against a runaway stream.
+  static final int EVENTS_LIMIT = 64 * 1024 * 1024;
+
   private static final long EXIT_POLL_MILLIS = 25;
   private static final long DRAIN_SECONDS = 2;
   private static final long CLEANUP_SECONDS = 3;
