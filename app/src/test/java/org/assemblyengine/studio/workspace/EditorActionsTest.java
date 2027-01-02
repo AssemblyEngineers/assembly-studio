@@ -210,7 +210,7 @@ class EditorActionsTest {
     try {
       openAndWait(panel, Path.of("site.ae"));
       SwingUtilities.invokeAndWait(() -> {
-        String detail = "Changed since the last solve";
+        String detail = "The design or the ground changed since the last solve";
         var editor = panel.selectedEditor();
         var area = editor.area();
         area.setSize(800, 100);

@@ -499,7 +499,8 @@ class NeedsSolveScreenshotTest {
     SwingUtilities.invokeAndWait(() -> {
       view.view3dPane().sliceView().setLayerY(-60);
       var finding = FindingsTestHooks.live(view.allFindings()).getFirst();
-      assertEquals("Changed since the last solve", FindingCopy.title(finding));
+      assertEquals(
+          "The design or the ground changed since the last solve", FindingCopy.title(finding));
       assertTrue(FindingCopy.details(finding).startsWith("AE3005\n"));
       MenuBars.dispatch(view, "plan.again");
       assertEquals("Solve bay.grade first.", text(view, "statusMessage"));

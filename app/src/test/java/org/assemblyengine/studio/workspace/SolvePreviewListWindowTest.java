@@ -195,7 +195,11 @@ class SolvePreviewListWindowTest {
             "Note.",
             List.of(
                 new SolveContent.Row(
-                    name, "Changed since the last solve", "Out of date.", false, "No solver")),
+                    name,
+                    "The design or the ground changed since the last solve",
+                    "Out of date.",
+                    false,
+                    "No solver")),
             List.of(),
             "",
             "ae",

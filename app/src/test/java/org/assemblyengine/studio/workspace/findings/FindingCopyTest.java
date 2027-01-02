@@ -107,7 +107,7 @@ class FindingCopyTest {
   @ParameterizedTest
   @CsvSource(
       value = {
-        "stale, Changed since the last solve, 1 element to solve",
+        "stale, The design or the ground changed since the last solve, 1 element to solve",
         "absent, Needs solve, 1 element to solve",
         "invalid, Studio couldn’t read the solve result, 1 error",
         "missing_cause, Problem with the solve, 1 error",
