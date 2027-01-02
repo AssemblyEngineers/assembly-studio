@@ -408,6 +408,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   private final AgentPanel agent;
   // Null for a demo site, which draws the built-in scene.
   private final @Nullable LocalScene localScene;
+  private @Nullable Supplier<Optional<String>> standInWorld;
   private final ElementSelection selection = new ElementSelection();
   private final ElementShapes shapes = new ElementShapes();
   private final ShapeNavigation shapeNavigation = new ShapeNavigation(selection, shapes);
@@ -1706,6 +1707,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     marks.onFindingActions(() -> run("view.findings"), this::goToFindingSource);
     marks.onShowPlan(() -> run("view.plan"));
     marks.onPutAway(planPane::comparisonPutAway);
+    marks.onPlanWanted(id -> plans.display().open(id));
 
     if (recording != null) connectRecordedCells();
     else preview.onTaken(reading -> view3d.useTakenCells(reading.runs(), reading.truncated()));
@@ -3549,7 +3551,13 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   /// A check reads the world before the scene has drawn it, so the comparison of a verified build
   /// stays until the scene says which world it drew.
   private void showBuiltWorld() {
-    if (localScene != null) localScene.drawnWorld().ifPresent(marks::worldDrawn);
+    if (standInWorld != null) standInWorld.get().ifPresent(marks::worldDrawn);
+    else if (localScene != null) localScene.drawnWorld().ifPresent(marks::worldDrawn);
+  }
+
+  /// A test's answer to which world is drawn, since no scene draws one without an engine.
+  void drawnWorldForTest(Supplier<Optional<String>> world) {
+    standInWorld = world;
   }
 
   private void operationSaveNotice(SiteOperationVerification.Checkpoint checkpoint) {

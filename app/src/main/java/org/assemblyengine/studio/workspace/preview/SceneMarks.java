@@ -80,6 +80,7 @@ public final class SceneMarks {
   // The plan whose comparison a verified build switched off, until the layer is switched again.
   private @Nullable String putAway;
   private Consumer<@Nullable String> putAwayChanged = id -> {};
+  private Consumer<String> openPlan = id -> {};
   private boolean closed;
 
   private record Built(String plan, String world) {}
@@ -121,6 +122,11 @@ public final class SceneMarks {
 
   public void onShowPlan(Runnable action) {
     showPlan = action;
+  }
+
+  /// Takes the plan whose comparison is switched on again after the layer has let the plan go.
+  public void onPlanWanted(Consumer<String> open) {
+    openPlan = open;
   }
 
   /// Tells `listener` which plan's comparison a verified build has switched off, or null once the
@@ -285,23 +291,43 @@ public final class SceneMarks {
 
   /// Shows or hides the plan's cells.
   public void togglePlan() {
+    var wanted = putAway;
     awaited = null;
     putAway(null);
     plan.setVisible(!plan.isVisible());
     note();
+    // What a build switched off can outlast the plan the layer held, and an empty layer compares
+    // nothing, so that plan is opened again.
+    if (wanted != null && (planLoad == null || !planLoad.id.equals(wanted)))
+      openPlan.accept(wanted);
   }
 
-  /// Takes where the check of an Apply or Roll back stands. Only an Apply that checked out ends the
-  /// comparison, and only once the scene draws the world that was checked.
+  /// Takes where the check of an Apply or Roll back stands. An Apply that checked out ends the
+  /// comparison once the scene draws the world that was checked. A Roll back brings it back.
   public void buildChecked(OperationFollowThrough.State state) {
     var operation = state.operation();
     var id = operation.plan();
     var world = SiteArtifacts.digest(state.snapshot());
     awaited = null;
-    if (!operation.apply() || state.phase() != OperationFollowThrough.Phase.MATCH) return;
+    if (!operation.apply()) {
+      rolledBack(id);
+      return;
+    }
+    if (state.phase() != OperationFollowThrough.Phase.MATCH) return;
     if (id == null || world == null) return;
     var built = new Built(id, world);
     if (!built.equals(left)) awaited = built;
+  }
+
+  /// A rolled back plan can be built again, so what its build switched off comes back. A layer a
+  /// person switched off themselves is not in that state and stays off.
+  private void rolledBack(@Nullable String id) {
+    // The same build made again reaches the same world, and is to be left again.
+    if (left != null && left.plan().equals(id)) left = null;
+    if (putAway == null || !putAway.equals(id)) return;
+    plan.setVisible(true);
+    putAway(null);
+    note();
   }
 
   /// The scene has drawn the world snapshot with the digest `world`.

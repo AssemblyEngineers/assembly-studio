@@ -51,9 +51,13 @@ class SceneMarksTest {
   }
 
   private static OperationFollowThrough.State check(boolean apply, Phase phase) {
+    return check(apply, phase, PLAN);
+  }
+
+  private static OperationFollowThrough.State check(boolean apply, Phase phase, String plan) {
     var operation =
         new OperationFollowThrough.Operation(
-            apply, "test", List.of(), List.of(), Path.of("ae"), SITE, PLAN, null, null, List.of());
+            apply, "test", List.of(), List.of(), Path.of("ae"), SITE, plan, null, null, List.of());
     return new OperationFollowThrough.State(
         operation, phase, "sha256:" + BUILT, List.of(), List.of(), "", Optional.empty());
   }
@@ -94,6 +98,68 @@ class SceneMarksTest {
       assertFalse(scene.plan().isVisible(), "leaving the built plan does not bring it back");
 
       marks.showPlan(SITE, OTHER, null);
+      assertTrue(scene.plan().isVisible());
+    });
+  }
+
+  @Test
+  void aRollBackBringsBackWhatItsBuildSwitchedOff() throws Exception {
+    withPlanShown((marks, scene) -> {
+      var putAway = new ArrayList<String>();
+      marks.onPutAway(putAway::add);
+      marks.buildChecked(check(true, Phase.MATCH));
+      marks.worldDrawn(BUILT);
+
+      marks.buildChecked(check(false, Phase.ROLLED_BACK, OTHER));
+      assertFalse(scene.plan().isVisible(), "another plan's roll back changes nothing here");
+      marks.buildChecked(check(false, Phase.ROLLED_BACK));
+      assertTrue(scene.plan().isVisible());
+      assertEquals(Arrays.asList(PLAN, null), putAway);
+      marks.showPlan(SITE, PLAN, null);
+      assertTrue(scene.plan().isVisible(), "the rolled back plan opens with its comparison");
+
+      marks.buildChecked(check(true, Phase.MATCH));
+      marks.worldDrawn(BUILT);
+      assertFalse(scene.plan().isVisible(), "the same build made again is left again");
+    });
+  }
+
+  @Test
+  void aRollBackLeavesALayerAPersonSwitchedOff() throws Exception {
+    withPlanShown((marks, scene) -> {
+      marks.buildChecked(check(true, Phase.MATCH));
+      marks.worldDrawn(BUILT);
+      marks.togglePlan();
+      marks.togglePlan();
+
+      marks.buildChecked(check(false, Phase.ROLLED_BACK));
+
+      assertFalse(scene.plan().isVisible());
+    });
+  }
+
+  @Test
+  void switchingOnAComparisonWhosePlanWasLetGoAsksForThePlan() throws Exception {
+    withPlanShown((marks, scene) -> {
+      var wanted = new ArrayList<String>();
+      marks.onPlanWanted(wanted::add);
+      marks.togglePlan();
+      marks.clearPlan();
+      marks.togglePlan();
+      assertEquals(List.of(), wanted, "a person's own switch only switches");
+
+      marks.showPlan(SITE, PLAN, null);
+      marks.buildChecked(check(true, Phase.MATCH));
+      marks.worldDrawn(BUILT);
+      marks.togglePlan();
+      assertEquals(List.of(), wanted, "the layer still holds the plan");
+
+      marks.buildChecked(check(false, Phase.ROLLED_BACK));
+      marks.buildChecked(check(true, Phase.MATCH));
+      marks.worldDrawn(BUILT);
+      marks.clearPlan();
+      marks.togglePlan();
+      assertEquals(List.of(PLAN), wanted);
       assertTrue(scene.plan().isVisible());
     });
   }
