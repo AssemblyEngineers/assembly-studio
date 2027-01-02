@@ -189,7 +189,6 @@ val displayTests = listOf(
     "*FocusAfterChangeWindowTest",
     "*OverlayCommandsWindowTest",
     "*DialogFocusWindowTest",
-    "*DialogInFrontWindowTest",
     "*KitWindowTest",
     "*KitSettingWindowTest",
     "*PicturePickerFocusWindowTest",
@@ -1088,10 +1087,6 @@ val shellScreenshots = tasks.register<Test>("shellScreenshots") {
     systemProperty("java.awt.headless", "false")
     systemProperty("studio.displayWatchdog", "true")
     jvmArgs(
-        // Keeping a dialog in front of its window goes through the JDK's own window classes.
-        "--add-opens=java.desktop/sun.awt=ALL-UNNAMED",
-        "--add-opens=java.desktop/sun.lwawt=ALL-UNNAMED",
-        "--add-opens=java.desktop/sun.lwawt.macosx=ALL-UNNAMED",
         "--add-exports=java.desktop/com.apple.eawt.event=ALL-UNNAMED",
         "--add-exports=java.desktop/com.apple.eawt=ALL-UNNAMED",
         "--enable-native-access=ALL-UNNAMED",

@@ -33,14 +33,6 @@ providers.gradleProperty("studioWindowRun").orNull?.let { run ->
     }
 }
 
-// Keeping a dialog in front of its window on macOS goes through the JDK's own window classes.
-val macWindowAccess =
-    listOf(
-        "--add-opens=java.desktop/sun.awt=ALL-UNNAMED",
-        "--add-opens=java.desktop/sun.lwawt=ALL-UNNAMED",
-        "--add-opens=java.desktop/sun.lwawt.macosx=ALL-UNNAMED",
-    )
-
 application {
     applicationName = "assembly-studio"
     mainClass = "org.assemblyengine.studio.StudioMain"
@@ -57,7 +49,7 @@ application {
             // only when the garbage collector reaches it, so the limit leaves room for as much
             // again. The default is the heap size, which is smaller than that on a small machine.
             "-XX:MaxDirectMemorySize=1g",
-        ) + macWindowAccess
+        )
 }
 
 // Main source fails to build on a null mistake. Everything in Studio's own packages is non-null
@@ -127,7 +119,6 @@ val studioDistribution = tasks.distZip.flatMap { it.archiveFile }
 tasks.test {
     doNotTrackState("Desktop tests use the current desktop session and mutable Engine fixtures and runtimes.")
     useJUnitPlatform()
-    jvmArgs(macWindowAccess)
     jvmArgs(
         "--add-exports=java.desktop/com.apple.eawt.event=ALL-UNNAMED",
         "--add-exports=java.desktop/com.apple.eawt=ALL-UNNAMED",
@@ -153,7 +144,6 @@ fun captureTask(name: String, folder: String, about: String) = tasks.register<Ja
     classpath = sourceSets.test.get().runtimeClasspath
     mainClass = "org.assemblyengine.studio.capture.WorkspaceCapture"
     javaLauncher = javaToolchains.launcherFor(java.toolchain)
-    jvmArgs(macWindowAccess)
     jvmArgs(
         "--add-exports=java.desktop/com.apple.eawt.event=ALL-UNNAMED",
         "--add-exports=java.desktop/com.apple.eawt=ALL-UNNAMED",
@@ -189,7 +179,6 @@ tasks.register<JavaExec>("walkthrough") {
     classpath = sourceSets.test.get().runtimeClasspath
     mainClass = "org.assemblyengine.studio.capture.Walkthroughs"
     javaLauncher = javaToolchains.launcherFor(java.toolchain)
-    jvmArgs(macWindowAccess)
     jvmArgs(
         "--add-exports=java.desktop/com.apple.eawt.event=ALL-UNNAMED",
         "--add-exports=java.desktop/com.apple.eawt=ALL-UNNAMED",

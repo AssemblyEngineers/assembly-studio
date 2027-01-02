@@ -139,7 +139,6 @@ public class DialogScaffold extends StudioPanel {
   private boolean answersFromFields;
   private boolean safePrimary;
   private Runnable onDismiss = () -> {};
-  private Runnable onClose = () -> {};
   private boolean dismissed;
   private @Nullable JDialog dialog;
   // Whether this scaffold paints its own rounded card in a see-through window: a sheet, or a window
@@ -160,10 +159,7 @@ public class DialogScaffold extends StudioPanel {
     setLayout(new Stack());
     setOpaque(true);
     close.setName("dialogClose");
-    close.addActionListener(event -> {
-      onClose.run();
-      dismiss();
-    });
+    close.addActionListener(event -> dismiss());
     add(buttons);
     rebuildButtons();
     getInputMap(WHEN_IN_FOCUSED_WINDOW).put(KeyStroke.getKeyStroke("ESCAPE"), DISMISS);
@@ -331,13 +327,6 @@ public class DialogScaffold extends StudioPanel {
   /// Cancel; one that reports or edits says Close.
   public DialogScaffold closeLabel(String label) {
     close.setText(label);
-    return this;
-  }
-
-  /// Runs when the Close or Cancel button is pressed, before the dialog is dismissed. Escape and a
-  /// window that closes dismiss without it, for a question whose refusal is remembered.
-  public DialogScaffold onCloseButton(Runnable action) {
-    onClose = action;
     return this;
   }
 
@@ -582,7 +571,7 @@ public class DialogScaffold extends StudioPanel {
     applyDialogOutline(window);
     var stopTrackingTheme = StudioTheme.onSwitch(() -> reframe(window));
     // A sheet follows its window when the window moves or resizes, so it never hangs outside it,
-    // unless the person has put it somewhere themselves. On macOS the system moves it along too.
+    // unless the person has put it somewhere themselves.
     var followOwner =
         new ComponentAdapter() {
           @Override
@@ -595,10 +584,7 @@ public class DialogScaffold extends StudioPanel {
             if (window.isShowing()) place(window, !moved());
           }
         };
-    if (sheet && owner != null) {
-      owner.addComponentListener(followOwner);
-      MacSheetOrder.keepInFront(owner, window, this::moved);
-    }
+    if (sheet && owner != null) owner.addComponentListener(followOwner);
     // Decorated windows keep their system title bar and native drop shadow.
     window.setFocusTraversalPolicy(
         new LayoutFocusTraversalPolicy() {
@@ -663,8 +649,7 @@ public class DialogScaffold extends StudioPanel {
   private void frameCard(JDialog window, boolean wanted, boolean sheet) {
     card = wanted && translucencySupported(window);
     setOpaque(!card);
-    Runnable firstMove = sheet ? () -> MacSheetOrder.letGo(window) : () -> {};
-    drag = card ? new CardDrag(this::draggable, firstMove) : null;
+    drag = card ? new CardDrag(this::draggable) : null;
     if (drag != null) {
       drag.handle(this);
       if (heading != null) drag.handle(heading);
@@ -1011,8 +996,7 @@ public class DialogScaffold extends StudioPanel {
 
   /// Whether a window is a sheet: document modal over the window that owns it. On this JDK the
   /// `apple.awt.documentModalSheet` property only sets the sheet style of the native window; it is
-  /// not attached to its owner as a native sheet, so Studio places it and [MacSheetOrder] keeps it
-  /// in front.
+  /// not attached to its owner as a native sheet, so Studio places it.
   private static boolean isSheet(JDialog window) {
     return window.getOwner() != null
         && window.getModalityType() == Dialog.ModalityType.DOCUMENT_MODAL;
