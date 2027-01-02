@@ -51,8 +51,8 @@ final class CompletionResponse {
         (("\n" + doc).endsWith("\n" + description))
             ? doc.substring(0, doc.length() - description.length())
             : doc;
-    if (missing(guidance, minimum)) lines.add("Minimum: " + minimum);
-    if (missing(guidance, maximum)) lines.add("Maximum: " + maximum);
+    if (missingBound(guidance, minimum, true)) lines.add("Minimum: " + minimum);
+    if (missingBound(guidance, maximum, false)) lines.add("Maximum: " + maximum);
     if (missing(guidance, unit)) lines.add("Unit: " + unit);
     var value = spelling(data.get("default"));
     if (!value.isBlank()) addMissing(lines, doc, "Default: " + value);
@@ -61,7 +61,18 @@ final class CompletionResponse {
     return lines.toString();
   }
 
-  // A unit such as m can occur inside a word, and a bound of 1 inside 10.
+  // Match the whole bound in its own position. A fraction's denominator is not a bound.
+  private static boolean missingBound(String doc, String value, boolean lower) {
+    if (value.isBlank()) return false;
+    String prefix = lower ? "Limits: (?:from )?" : "Limits: (?:up to |.+ to )";
+    String label = lower ? "Minimum: " : "Maximum: ";
+    var bound =
+        Pattern.compile(
+            "^(?:" + prefix + "|" + label + ")" + Pattern.quote(value) + "(?= to | \\(|\\.$|$)");
+    return doc.lines().noneMatch(line -> bound.matcher(line).find());
+  }
+
+  // A unit such as m can occur inside a word.
   private static boolean missing(String doc, String fact) {
     if (fact.isBlank()) return false;
     String word = "[\\p{L}\\p{N}]";

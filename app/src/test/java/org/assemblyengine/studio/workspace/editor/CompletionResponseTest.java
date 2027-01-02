@@ -58,6 +58,21 @@ class CompletionResponseTest {
   }
 
   @Test
+  void theDenominatorOfAnUpperBoundDoesNotSupplyTheLowerBound() {
+    var field =
+        Map.of(
+            "label",
+            "span",
+            "documentation",
+            "Limits: up to 5/2.",
+            "data",
+            Map.of("minimum", 2, "maximum", "5/2"));
+    assertEquals(
+        "Limits: up to 5/2.\nMinimum: 2",
+        CompletionResponse.decode(List.of(field)).items().getFirst().doc());
+  }
+
+  @Test
   void aDefaultOrDescriptionAloneDoesNotStandInForTheRange() {
     var field =
         Map.of(

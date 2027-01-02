@@ -19,6 +19,22 @@ import org.junit.jupiter.api.Test;
 
 class AeCompletionProviderTest {
   @Test
+  void thePopupCanRequeryBetweenAnEditAndTheNextReply() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      var provider = new AeCompletionProvider(new UnavailableLanguageServer(), Path.of("test.ae"));
+      provider.useAsyncReplies();
+      var input = new JTextArea("p");
+      input.setCaretPosition(1);
+      provider.supplied(
+          new LanguageServer.Completions(
+              List.of(new LanguageServer.Completion("pitch", "", "", "")), null));
+      assertEquals(1, provider.getCompletions(input).size());
+      provider.invalidate();
+      assertTrue(provider.getCompletions(input).isEmpty());
+    });
+  }
+
+  @Test
   void popupPreservesFilteredOrderAndEscapesDisplayTextWithoutChangingInsertion() throws Exception {
     SwingUtilities.invokeAndWait(() -> {
       StudioTheme.install(Theme.DARK);

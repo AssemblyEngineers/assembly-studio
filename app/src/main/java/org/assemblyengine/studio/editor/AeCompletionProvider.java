@@ -37,7 +37,8 @@ final class AeCompletionProvider extends DefaultCompletionProvider {
   @Override
   protected List<Completion> getCompletionsImpl(JTextComponent comp) {
     // The popup re-queries its provider on caret movement and when it is repositioned.
-    if (asynchronous && supplied == null) return List.of();
+    // The library sorts even an empty result in place.
+    if (asynchronous && supplied == null) return new ArrayList<>();
     var entered = getAlreadyEnteredText(comp);
     var result =
         supplied != null ? supplied : lsp.complete(file, comp.getText(), comp.getCaretPosition());

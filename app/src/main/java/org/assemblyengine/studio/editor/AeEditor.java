@@ -494,11 +494,14 @@ public final class AeEditor {
             dismissed.run();
           }
         });
-    area.addPropertyChangeListener("editable", event -> dismissed.run());
-    completion()
-        .addAutoCompletionListener(event -> {
-          if (event.getEventType() == AutoCompletionEvent.Type.POPUP_HIDDEN) dismissed.run();
+    area.addPropertyChangeListener(
+        "editable",
+        event -> {
+          dismissed.run();
+          if (!area.isEditable()) dismissCompletions();
         });
+    // The library posts POPUP_HIDDEN for the previous list after a new keystroke. Cancel
+    // on the actual dismissal or source change so that event cannot cancel a newer request.
   }
 
   public void dismissCompletions() {

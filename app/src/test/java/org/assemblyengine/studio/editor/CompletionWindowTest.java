@@ -12,6 +12,7 @@ import java.awt.Window;
 import java.awt.event.KeyEvent;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicBoolean;
 import javax.swing.JFrame;
 import javax.swing.JList;
 import javax.swing.SwingUtilities;
@@ -26,6 +27,60 @@ import org.junit.jupiter.api.Timeout;
 /// Exercise the library's actual popup, including its sorting and keyboard bindings.
 @Timeout(60)
 class CompletionWindowTest {
+  @Test
+  void typingPastAVisibleListKeepsTheNextRequestAndLockingClosesTheList() throws Exception {
+    var frame =
+        onEdt(() -> {
+          StudioTheme.install(Theme.DARK);
+          return new JFrame("Completion");
+        });
+    var editor =
+        onEdt(() -> new AeEditor(Path.of("notes.ae"), "p", new UnavailableLanguageServer()));
+    var pending = new AtomicBoolean();
+    var choice = new LanguageServer.Completion("pitch", "integer", "", "");
+    try {
+      SwingUtilities.invokeAndWait(() -> {
+        editor.useLiveCompletion(
+            () -> {
+              editor.dismissCompletions();
+              pending.set(true);
+            },
+            () -> pending.set(false));
+        frame.add(editor.component());
+        frame.setSize(820, 540);
+        frame.setVisible(true);
+        editor.area().setCaretPosition(1);
+        editor.area().requestFocusInWindow();
+      });
+      awaitState(editor.area()::isFocusOwner, "editor focus");
+      SwingUtilities.invokeAndWait(() -> editor.showCompletions(choices(choice)));
+      awaitState(() -> popup() != null, "the completion list");
+      SwingUtilities.invokeAndWait(() -> {
+        var area = editor.area();
+        var key = new KeyEvent(area, KeyEvent.KEY_TYPED, 0, 0, KeyEvent.VK_UNDEFINED, 'i');
+        KeyboardFocusManager.getCurrentKeyboardFocusManager().redispatchEvent(area, key);
+      });
+      awaitState(() -> popup() == null, "the previous list to close");
+      assertEquals("pi", onEdt(editor.area()::getText));
+      assertTrue(onEdt(pending::get));
+      SwingUtilities.invokeAndWait(() -> editor.showCompletions(choices(choice)));
+      awaitState(() -> popup() != null, "the new list");
+      SwingUtilities.invokeAndWait(() -> editor.area().setEditable(false));
+      awaitState(() -> popup() == null, "the locked editor to close the list");
+      SwingUtilities.invokeAndWait(() -> {
+        var area = editor.area();
+        var key = new KeyEvent(area, KeyEvent.KEY_PRESSED, 0, 0, KeyEvent.VK_ENTER, '\n');
+        KeyboardFocusManager.getCurrentKeyboardFocusManager().redispatchEvent(area, key);
+      });
+      assertEquals("pi", onEdt(editor.area()::getText));
+    } finally {
+      SwingUtilities.invokeAndWait(() -> {
+        editor.dispose();
+        frame.dispose();
+      });
+    }
+  }
+
   @Test
   void aSingleChoiceWaitsForEnterAndTheListKeepsServerOrder() throws Exception {
     var frame =
