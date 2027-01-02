@@ -69,6 +69,25 @@ that matches what Studio knows, such as File modified or Seen by Studio.
 Comments explain the reason for a decision. Use commas, periods or parentheses in
 place of em and en dashes.
 
+## Printing and logging
+
+Studio's own code never uses `System.out`, `System.err`, `IO.println` or `printStackTrace()`. The
+`strayPrinting` check refuses them everywhere but in `StudioLog`. Tell the person in the window what
+they can act on, and log the rest through SLF4J. Logging never changes what Studio does.
+
+| Level | What to log |
+|---|---|
+| `ERROR` | A fault in Studio itself, such as an exception nothing caught |
+| `WARN` | A refusal, or a problem Studio worked around |
+| `INFO` | The start, the end and the result of a command, a process or a job |
+| `DEBUG` | Detail that helps only while looking for a cause |
+
+Never log a password, key or token, the name of a user, the name or address of a server, the
+contents of a design file, or a conversation with an agent. Never log a server profile, a request
+header or a whole settings file either. Masking is a second line of defense, not a reason to pass
+such a value. Messages of exceptions can quote these, so log an exception with `TraceOnly` when it
+comes from a file, a request, an agent or an extension.
+
 ## Java checks
 
 Use explicit imports, named domain types and operations with one clear responsibility. Keep parsing,

@@ -6,6 +6,7 @@ import java.time.InstantSource;
 import org.assemblyengine.logging.LogFolder;
 import org.assemblyengine.logging.LogSettings;
 import org.assemblyengine.logging.Logging;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.LoggerFactory;
 import org.slf4j.event.Level;
 
@@ -41,6 +42,12 @@ public final class StudioLog {
     Logging.start(new LogSettings(folder, "studio", home, Level.INFO, InstantSource.system()));
     // A log that can't be written says so nowhere, so the cause of a failure must stay printed.
     if (launcherKeepsOutput() && Files.isWritable(folder)) printIntoLog(folder);
+  }
+
+  /// Prints a line instead of logging it, for the two cases where the log is the wrong place: the
+  /// answer to a person who typed the command, and an exit that can't wait for the log.
+  public static void print(@Nullable String line) {
+    System.err.println(line);
   }
 
   private static boolean launcherKeepsOutput() {
