@@ -329,6 +329,105 @@ class SwappedFolderTest {
     assertTrue(swapped.get(), "The swap did not take place.");
   }
 
+  /// A copy put where a folder was, as restoring a backup would, is an ordinary folder, so nothing
+  /// refuses it on the way in. Once the last file in it has changed, only the look before a journal
+  /// or a record is retired can tell.
+  // Plant: without that look each action is reported done and what would redo it is gone.
+  @ParameterizedTest
+  @EnumSource(Kind.class)
+  void aFolderReplacedOnceItsFilesAreWrittenStopsTheAction(Kind kind) throws IOException {
+    var actions = new LinkedHashMap<String, Prepare>();
+    actions.put(
+        "accept",
+        arena ->
+            () -> {
+              var proposal = arena.open();
+              return () -> arena.accept(proposal);
+            });
+    actions.put(
+        "undo",
+        arena -> {
+          arena.accept(arena.open());
+          return () -> {
+            var proposal = arena.open();
+            return proposal::undoSolve;
+          };
+        });
+    actions.put(
+        "restore",
+        arena -> {
+          arena.accept(arena.open());
+          arena.edit();
+          return () -> {
+            var store = arena.store();
+            return store::restore;
+          };
+        });
+    actions.put(
+        "open after an interrupted accept",
+        arena -> {
+          var proposal = arena.open();
+          crashes(() ->
+              arena
+                  .acceptance()
+                  .accept(
+                      arena.request(),
+                      arena.host(proposal),
+                      step -> {
+                        if (step.equals("checkpointed")) throw new Crash();
+                      }));
+          return () -> arena::open;
+        });
+    for (var action : actions.entrySet()) {
+      var folder = Files.createDirectory(temp.toRealPath().resolve(action.getKey()));
+      replaceOnceWritten(new Arena(folder, kind), action.getKey(), action.getValue());
+    }
+  }
+
+  private static void replaceOnceWritten(Arena arena, String name, Prepare prepare)
+      throws IOException {
+    var solved = arena.kind == Kind.SITE ? "data/solved" : "bay/data/solved";
+    var armed = prepare.prepare(arena);
+    arena.keep();
+    var before = arena.files();
+    var steps = record(arena, armed);
+    var after = arena.files();
+    int last = -1;
+    for (int i = 0; i < steps.size(); i++)
+      if (steps.get(i).changes() && steps.get(i).operation().matches("\\S+ " + solved + "/[^/]+"))
+        last = i;
+    assertTrue(last >= 0 && last + 1 < steps.size(), name + " changes nothing in " + solved);
+    var next = steps.get(last + 1);
+
+    arena.restoreKept();
+    var action = armed.open();
+    var seen = new int[1];
+    var swapped = new AtomicBoolean();
+    var replaced = arena.root.resolve(solved);
+    Consumer<String> swap =
+        operation -> {
+          if (!normalize(operation).equals(next.operation())) return;
+          if (seen[0]++ != next.occurrence()) return;
+          try {
+            Files.move(replaced, arena.aside);
+            copy(arena.aside, replaced);
+          } catch (IOException failure) {
+            throw new UncheckedIOException(failure);
+          }
+          swapped.set(true);
+        };
+
+    assertThrows(IOException.class, () -> watching(swap, action), name);
+
+    assertTrue(swapped.get(), name + ": the swap did not take place.");
+    assertTrue(arena.unfinished(), name + ": nothing is left to finish it with.");
+    delete(replaced);
+    Files.move(arena.aside, replaced);
+    arena.open();
+    var now = arena.files();
+    if (!now.equals(before)) assertSame(after, now, name + " left the world in between.");
+  }
+
   private static void crashes(Action action) throws IOException {
     try {
       action.run();
@@ -857,6 +956,14 @@ class SwappedFolderTest {
     Path pending() {
       return root.resolve(kind == Kind.SITE ? ".ae" : ".ae-world")
           .resolve("solver-store-accept.pending");
+    }
+
+    /// Whether a journal or a restore record is still there.
+    boolean unfinished() throws IOException {
+      if (Files.exists(pending())) return true;
+      try (var walk = Files.walk(checkpoints)) {
+        return walk.anyMatch(path -> path.getFileName().toString().equals("restore.json"));
+      }
     }
 
     /// Changes files a restore puts back, in a folder and in one below it.
