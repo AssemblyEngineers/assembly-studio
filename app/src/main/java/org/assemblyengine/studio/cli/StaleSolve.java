@@ -14,8 +14,10 @@ import org.jspecify.annotations.Nullable;
 /// their digest reads and saves the results as one review set. It writes only under the job store.
 /// Accepting the set is Studio's own step.
 public final class StaleSolve {
+  // A result names its files, so a large set can be long; the bound only guards a runaway stream.
+  private static final int OUTPUT_LIMIT = 64 * 1024 * 1024;
   private volatile boolean cancelled;
-  private final StreamingRunner runner = new StreamingRunner(ProcessRunner.EVENTS_LIMIT);
+  private final StreamingRunner runner = new StreamingRunner(OUTPUT_LIMIT);
 
   /// The command for a site, compiled against the same world snapshot and block list the design
   /// checks use, so the solve sees the ground the builder sees.
