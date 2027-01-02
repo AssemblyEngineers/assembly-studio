@@ -340,7 +340,7 @@ class FindingSurfacesTest {
                   "piece.ae", 1, 2, 3, 1, "AE1001", null, "unexpected_character", message));
       surface.language.fire();
 
-      assertSyntaxCopy(surface.view, message, message, "piece.ae:2");
+      assertSyntaxCopy(surface.view, message, message, "piece.ae:2", 1);
     }
   }
 
@@ -387,7 +387,7 @@ class FindingSurfacesTest {
                           && "unexpected_character".equals(d.cause())
                           && d.message().startsWith(expected + "\n")),
           "The engine did not report the missing opening brace");
-      assertSyntaxCopy(view, expected, expected, "bay/grade.ae:2");
+      assertSyntaxCopy(view, expected, expected, "bay/grade.ae:2", 1);
 
       int closing = original.indexOf("\n}\n\nlandform");
       assertTrue(closing > 0, "find the grade block's closing brace");
@@ -407,14 +407,26 @@ class FindingSurfacesTest {
               .findFirst()
               .orElseThrow();
       assertSyntaxCopy(
-          view, closingMessage, closingMessage, "bay/grade.ae:" + (diagnostic.line() + 1));
+          view,
+          closingMessage,
+          closingMessage,
+          "bay/grade.ae:" + (diagnostic.line() + 1),
+          diagnostic.displayRange(unclosed).line());
+      int openingLine =
+          (int) unclosed.lines().takeWhile(line -> !line.contains("earthwork grade {")).count();
+      await(
+          () -> view.editorPanel().selectedEditor().hasFindingAt(openingLine),
+          "The editor did not mark the opening brace");
+      SwingUtilities.invokeAndWait(
+          () -> assertEditorMark(view, openingLine, "This `{` is never closed."));
     } finally {
       SwingUtilities.invokeAndWait(view::dispose);
     }
   }
 
   private static void assertSyntaxCopy(
-      WorkspaceView view, String headline, String listTitle, String location) throws Exception {
+      WorkspaceView view, String headline, String listTitle, String location, int primaryLine)
+      throws Exception {
     await(
         () -> headline.equals(text(inspectorMessage(view))),
         "The Inspector did not show: " + headline);
@@ -423,16 +435,28 @@ class FindingSurfacesTest {
       var action =
           assertInstanceOf(JButton.class, named(inspectorMessage(view), "designMessageAction"));
       assertEquals("Go to source", action.getText());
-      var source = ExtensionUiFixture.currentEditor(view.editorPanel()).getAccessibleContext();
-      var marker = assertInstanceOf(JLabel.class, source.getAccessibleChild(0));
       // The line beside the source is plain text, so the catalog's backticks are left out.
-      assertEquals(FindingCopy.plain(headline), marker.getText(), "editor problem line");
+      assertEditorMark(view, primaryLine, FindingCopy.plain(headline));
       var problems = FindingsTestHooks.surface(view.allFindings());
       var list = problemList(problems);
       assertEquals(listTitle + ", " + location, firstProblemLabel(list), "Problems list");
       list.setSelectedIndex(0);
       assertEquals(headline, text(problems), "Problems detail");
     });
+  }
+
+  private static void assertEditorMark(WorkspaceView view, int line, String expected) {
+    var editor = view.editorPanel().selectedEditor();
+    assertTrue(editor.hasFindingAt(line), "editor problem on line " + (line + 1));
+    var source = editor.area().getAccessibleContext();
+    // The editor appends one accessible label per marked line, in source order.
+    int index = source.getAccessibleChildrenCount();
+    for (int at = line; at < editor.area().getLineCount(); at++) {
+      if (editor.hasFindingAt(at)) index--;
+    }
+    var marker = assertInstanceOf(JLabel.class, source.getAccessibleChild(index));
+    assertEquals(expected, marker.getText(), "editor problem line");
+    assertEquals(expected, marker.getAccessibleContext().getAccessibleName());
   }
 
   private static JList<?> problemList(Component component) {
