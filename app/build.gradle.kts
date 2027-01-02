@@ -477,7 +477,8 @@ fun prepareTerrainWorld(ae: File, site: TerrainSite, folder: File, log: File): S
     val convert = ProcessBuilder(
         launcher.executablePath.asFile.absolutePath, "-cp", sourceSets.test.get().runtimeClasspath.asPath,
         "org.assemblyengine.studio.RealTerrainFixture", ae.absolutePath, folder.absolutePath)
-        .redirectError(ProcessBuilder.Redirect.appendTo(log)).start()
+        .redirectError(ProcessBuilder.Redirect.appendTo(log))
+        .apply { environment()["AE_LOG"] = "off" }.start()
     if (!convert.waitFor(realTerrainEngineSeconds, TimeUnit.SECONDS)) {
         endAll(convert)
         throw GradleException("Terrain conversion timed out. See $log")

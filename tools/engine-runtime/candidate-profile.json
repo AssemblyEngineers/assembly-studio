@@ -46,7 +46,7 @@
     "world",
     "logging"
   ],
-  "profile_id": "engine-a34b2141d-source-candidate-v1",
+  "profile_id": "engine-9bbe60a47-source-candidate-v1",
   "runtime_sha256": {
     "authoring-api.jar": "97ee9a7d0e44b951da92a0ae072b7019d1a89cfc712264d4fb6cf85590840fa1",
     "authoring.jar": "e320159e066c94802e8f6b3527fcb40fd0a0804fc5e03d922c21280657961e98",
@@ -54,7 +54,7 @@
     "cli.jar": "8a82cf91d0965353c4e86ecded806f12c34c7e902edef3c2570b52f72907fb1b",
     "engine.jar": "eec4be8b27ca409b4742270a321608639801c005fe0d6141fdddaedf046987e7",
     "extension-api.jar": "e046aa768086562566c8aca690f317032e96b032d6a6725d627aaf87ef2c4bd8",
-    "logging.jar": "7f7a13d6b8559eac1873b25f81ac9275be80e9bf39da32b8342df58285ba20e7",
+    "logging.jar": "8bfd76b8394b69454b43384562f81bd84709bb883a61fbedcfac27f78717bcf5",
     "lsp.jar": "3f1a80960023cd95499a2ff77417f9d8a2d4ac16027adc85e128ea72b728fe1f",
     "picocli-4.7.7.jar": "f86e30fffd10d2b13b8caa8d4b237a7ee61f2ffccf5b1941de718b765d235bf8",
     "serve.jar": "f86920ed6dd21f7c8cca2eb44597643e4e786f9a90d6f4ab04aaa45555be1f87",
@@ -63,8 +63,8 @@
     "workspace.jar": "dd3ff0eeb17860fa209ec1fb1310ce4b48aa855df2b5de9af6cf3995c262b28c",
     "world.jar": "0560da1f0dcf5972a49227ffb05f21cb23b8ef6484aee0df3a587d7b553c3719"
   },
-  "source_archive_sha256": "b425af058a09ff62c6c1fc05b4fac82c35966806f6118e8e68150ace481f982e",
-  "source_revision": "a34b2141da703202a10726e6ddd0e012ea9e9851",
+  "source_archive_sha256": "021eba743463675ce6422d4d9e183e514ff5d81ae4f8a6defa869a87ca138139",
+  "source_revision": "9bbe60a47ead08a2da227aec78a77f64b63be999",
   "status": "review candidate, not promoted",
   "verification_metadata": "verification-metadata.xml",
   "wrapper_jar_sha256": "3b8a25775a69158b5ad2b1d17a80a88dc7b40a352a73eb27d06c612a7ce68e98"

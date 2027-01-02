@@ -9,7 +9,7 @@ import java.time.LocalDate;
 interface LogOutput {
   /// Adds whole lines at the end of the log.
   ///
-  /// @param day the day the lines belong to
+  /// @param day the day in UTC the lines belong to
   /// @param lines the lines in UTF-8, each with its line break
   /// @throws IOException when the lines are not in the log, or not all of them
   void append(LocalDate day, byte[] lines) throws IOException;

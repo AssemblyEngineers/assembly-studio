@@ -11,12 +11,14 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.TreeMap;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import javax.swing.JCheckBox;
 import javax.swing.JComboBox;
 import javax.swing.JTextField;
 import javax.swing.SwingUtilities;
+import org.assemblyengine.studio.cli.Engine;
 import org.assemblyengine.studio.cli.Invocation;
 import org.assemblyengine.studio.cli.MutationReview;
 import org.assemblyengine.studio.cli.MutationRuns;
@@ -201,7 +203,8 @@ class MutationDetailsTextTest {
             .append(root())
             .append("/site\"\nArguments:\n");
     for (var argument : arguments) text.append('"').append(argument).append("\"\n");
-    return text.append("\"sandbox\"\nEnvironment: {LANG=C, LC_ALL=C, PATH=/usr/bin:/bin, TZ=UTC}")
+    return text.append("\"sandbox\"\nEnvironment: ")
+        .append(new TreeMap<>(Engine.ENVIRONMENT))
         .toString();
   }
 

@@ -7,7 +7,7 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
-import java.time.ZoneId;
+import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.util.Locale;
 import org.slf4j.event.Level;
@@ -21,22 +21,23 @@ final class LogWriter {
   // Small enough that the operating system takes it in one piece.
   private static final int WRITE_LENGTH = 200_000;
 
+  // Programs that write into the same file can be started with different time zones. The user's own
+  // would also say roughly where they are, in a file that is made to be passed on.
+  private static final ZoneOffset ZONE = ZoneOffset.UTC;
   private static final DateTimeFormatter TIME =
       DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss.SSSxxx", Locale.ROOT);
 
   private final LogOutput output;
   private final Path home;
-  private final ZoneId zone;
   private final LogQueue queue = new LogQueue(QUEUE_LENGTH);
   private final long process = ProcessHandle.current().pid();
   private long missing;
 
-  /// Makes a writer that masks for the user with this home folder and shows times in this zone. It
-  /// writes nothing before [#start()].
-  LogWriter(LogOutput output, Path home, ZoneId zone) {
+  /// Makes a writer that masks for the user with this home folder. It writes nothing before
+  /// [#start()].
+  LogWriter(LogOutput output, Path home) {
     this.output = output;
     this.home = home;
-    this.zone = zone;
   }
 
   /// Starts the thread. If a fault in this code ends the thread, logging is over and the program
@@ -95,7 +96,7 @@ final class LogWriter {
   /// Hands finished text over and keeps count of the lines that are lost.
   private void append(StringBuilder text, Instant time, int count, Masking masking) {
     String notice = missing == 0 ? "" : format(notice(time), masking);
-    LocalDate day = time.atZone(zone).toLocalDate();
+    LocalDate day = time.atOffset(ZONE).toLocalDate();
     try {
       output.append(day, (notice + text).getBytes(StandardCharsets.UTF_8));
       missing = 0;
@@ -122,7 +123,7 @@ final class LogWriter {
         ("[" + process + " " + masking.mask(line.thread()) + "] ")
             + (line.logger() + ": " + line.shortened(masking.mask(text)));
     var entry = new StringBuilder(masked.length() + 64);
-    TIME.formatTo(line.time().atZone(zone), entry);
+    TIME.formatTo(line.time().atOffset(ZONE), entry);
     entry.append(' ').append(line.level()).append(' ');
     for (int at = 0; at < masked.length(); at++) {
       char letter = masked.charAt(at);

@@ -10,6 +10,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
@@ -50,12 +51,24 @@ class EngineTest {
   }
 
   @Test
-  void exposesOnlyTheFixedEnvironmentAndDoesNotAllowChanges() {
+  void passesOnOnlyTheSettingOfTheEnginesLog() {
+    var fixed = Map.of("PATH", "/usr/bin:/bin", "LANG", "C", "LC_ALL", "C", "TZ", "UTC");
+    var shell =
+        Map.of("PATH", "/shell", "TZ", "Asia/Tokyo", "LANG", "de_DE", "XDG_STATE_HOME", "/state");
+    assertEquals(fixed, Engine.environment(shell));
+
+    var withLog = new HashMap<>(shell);
+    withLog.put("AE_LOG", "off");
+    var expected = new HashMap<>(fixed);
+    expected.put("AE_LOG", "off");
+    assertEquals(expected, Engine.environment(withLog));
+  }
+
+  @Test
+  void doesNotAllowChangesToTheEnvironment() {
     var engine = new Engine(directory.resolve("ae"));
 
-    assertEquals(
-        Map.of("PATH", "/usr/bin:/bin", "LANG", "C", "LC_ALL", "C", "TZ", "UTC"),
-        engine.environment());
+    assertEquals(Engine.environment(System.getenv()), engine.environment());
     assertThrows(
         UnsupportedOperationException.class, () -> engine.environment().put("JAVA_HOME", "/jdk"));
   }
@@ -99,9 +112,7 @@ class EngineTest {
 
     assertSame(intercepted, result.cause());
     assertNotNull(captured.get());
-    assertEquals(
-        Map.of("PATH", "/usr/bin:/bin", "LANG", "C", "LC_ALL", "C", "TZ", "UTC"),
-        captured.get().environment());
+    assertEquals(Engine.environment(System.getenv()), captured.get().environment());
     assertEquals(
         List.of(engine.executable().toString(), "--json", "fmt", "--check"),
         captured.get().command());
