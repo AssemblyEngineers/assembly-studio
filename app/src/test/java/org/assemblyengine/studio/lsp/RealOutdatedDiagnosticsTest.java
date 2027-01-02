@@ -461,6 +461,7 @@ class RealOutdatedDiagnosticsTest {
           launcher,
           """
           #!/bin/sh
+          export AE_LOG=off
           if [ "$1" != serve ]; then exec %1$s "$@"; fi
           exec 3<&0
           %1$s "$@" <&3 > %2$s &

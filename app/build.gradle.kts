@@ -236,7 +236,7 @@ fun pinnedEngine(): File {
 fun engineCommand(vararg command: String): ProcessBuilder {
     val process = ProcessBuilder(*command)
     process.environment().clear()
-    process.environment().putAll(mapOf("PATH" to "/usr/bin:/bin", "LANG" to "C", "LC_ALL" to "C", "TZ" to "UTC"))
+    process.environment().putAll(mapOf("PATH" to "/usr/bin:/bin", "LANG" to "C", "LC_ALL" to "C", "TZ" to "UTC", "AE_LOG" to "off"))
     return process
 }
 
@@ -687,6 +687,7 @@ class SharedEngines(private val runtime: File, work: File, leftovers: Leftovers)
                     "--patch-module", "org.assemblyengine.cli=${runtime.resolve("test-host/host.jar")}",
                     "-p", runtime.resolve("lib").listFiles { jar -> jar.extension == "jar" }!!.sorted().joinToString(":"),
                     "-m", "org.assemblyengine.cli/org.assemblyengine.cli.EngineHost", folder.resolve("$number").toString())
+                    .apply { environment()["AE_LOG"] = "off" }
                     .redirectErrorStream(true).redirectOutput(work.resolve("engine-$number.txt")).start()
                     .also(leftovers::process)
             }
@@ -940,6 +941,7 @@ fun offlineTestEnvironment(home: File, os: String): Map<String, String> {
         "LANG" to "C",
         "LC_ALL" to "C",
         "TZ" to "UTC",
+        "AE_LOG" to "off",
     )
     if (os.startsWith("Windows")) {
         // Windows needs its system directory to start native child processes.
@@ -1254,6 +1256,7 @@ tasks.register<Exec>("engineInstallReal") {
     commandLine("python3", "-B", "-m", "unittest", "discover", "-s", "tools/engine-runtime",
         "-p", "test_install.py", "-k", "RealInstallTest")
     environment("STUDIO_INSTALL_ENGINE_REAL", "1")
+    environment("AE_LOG", "off")
     doFirst {
         environment("STUDIO_JAVA_HOME", toolchain.get().metadata.installationPath.asFile.absolutePath)
         // The same checkout installEngine would use, -PengineCheckout included.
@@ -1270,6 +1273,7 @@ tasks.register<Exec>("testExtensionFixture") {
     description = "Rebuilds and relocks the isolated test extension with the pinned Engine."
     workingDir = rootProject.projectDir
     commandLine("python3", rootProject.file("fixtures/test-extension/build.py"))
+    environment("AE_LOG", "off")
     providers.gradleProperty("testExtensionRuntime").orNull?.let {
         args("--runtime", it)
     }

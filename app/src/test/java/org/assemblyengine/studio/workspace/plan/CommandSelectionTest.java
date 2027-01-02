@@ -360,6 +360,7 @@ class CommandSelectionTest {
             executable,
             """
             #!/bin/sh
+            export AE_LOG=off
             if [ "$2" = check ]; then
               cp -R rolled-back/. "%s" || exit 1
             fi

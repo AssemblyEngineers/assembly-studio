@@ -121,9 +121,10 @@ def main():
         component.write_bytes(archive(entries))
         locked = work / "site"
         locked.mkdir()
+        environment = {**os.environ, "AE_LOG": "off"}
         subprocess.run([str(runtime / "ae"), "world", "create", "test_site", "--assembly", "bay",
                         "--dimension", "minecraft:overworld", "--min", "0,0,0", "--max", "63,15,63",
-                        "--json"], cwd=locked, check=True, timeout=120)
+                        "--json"], cwd=locked, env=environment, check=True, timeout=120)
         (locked / "world.ae").write_text(
             'world test_site { format = 2 language = 1 uses = ["fixture.test"] }\n')
         for source in sorted((HERE / "site").glob("*.ae")):
@@ -132,7 +133,7 @@ def main():
         # ae add deliberately refuses changing an existing pin. Relock a fresh staging site and
         # publish its exact files only after the real command has accepted the new component.
         subprocess.run([str(runtime / "ae"), "component", "add", "--file", str(component)],
-                       cwd=locked, check=True, timeout=120)
+                       cwd=locked, env=environment, check=True, timeout=120)
         lock = json.loads((locked / "world.lock").read_text())
         digest = hashlib.sha256(component.read_bytes()).hexdigest()
         assert lock["components"]["fixture.test"] == "sha256:" + digest, lock
