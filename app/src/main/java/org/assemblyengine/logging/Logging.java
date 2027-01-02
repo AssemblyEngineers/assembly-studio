@@ -3,7 +3,6 @@ package org.assemblyengine.logging;
 
 import java.time.Duration;
 import java.time.InstantSource;
-import java.time.ZoneId;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.LoggerFactory;
 import org.slf4j.event.Level;
@@ -35,7 +34,7 @@ public final class Logging {
   public static synchronized void start(LogSettings settings) {
     if (running != null) throw new IllegalStateException("this process already logs");
     var files = new LogFiles(settings.folder(), settings.filePrefix(), LogFiles.Limits.STANDARD);
-    var writer = new LogWriter(files, settings.home(), ZoneId.systemDefault());
+    var writer = new LogWriter(files, settings.home());
     writer.start();
     running = new Running(writer, settings.level(), settings.clock());
     try {

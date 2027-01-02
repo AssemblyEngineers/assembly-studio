@@ -55,7 +55,7 @@ public final class AgentPolicy {
   /// Variables of Studio's environment the agent's process gets, by exact name. Each is there for
   /// the agent to start and sign in: who and where the user is, the shell its commands run in,
   /// where temporary files go, how text and times are shown, the proxy, and how Claude Code signs
-  /// in. `ANTHROPIC_*` and `LC_*` pass as well.
+  /// in. The last one is for the Engine. `ANTHROPIC_*` and `LC_*` pass as well.
   private static final List<String> PASSED =
       List.of(
           "HOME",
@@ -85,7 +85,9 @@ public final class AgentPolicy {
           "CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD",
           "CLAUDE_CODE_USE_MANTLE",
           // Certificates a network that inspects its traffic needs Node.js to trust.
-          "NODE_EXTRA_CA_CERTS");
+          "NODE_EXTRA_CA_CERTS",
+          // Turns off the log file of the Engine commands the agent runs.
+          "AE_LOG");
 
   /// Starts each shell command in the site folder. Claude Code stages atomic writes in
   /// `.claude/.cc-writes` under the command's starting directory. Resetting the directory keeps

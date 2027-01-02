@@ -9,6 +9,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.OptionalInt;
+import java.util.TreeMap;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -38,7 +39,7 @@ class FormatCheckTest {
     assertSame(engine, invocation.engine());
     assertTrue(
         FormatCheck.preview(invocation)
-            .contains("Environment: {LANG=C, LC_ALL=C, PATH=/usr/bin:/bin, TZ=UTC}"));
+            .contains("Environment: " + new TreeMap<>(engine.environment())));
   }
 
   @Test

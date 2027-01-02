@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.TreeMap;
 import org.junit.jupiter.api.Test;
 
 class FormatRewriteTest {
@@ -95,6 +96,6 @@ class FormatRewriteTest {
     var preview = FormatRewrite.preview(invocation);
     assertTrue(preview.contains("Executable: \"/tmp/engine with spaces/ae\""));
     assertTrue(preview.contains("Working directory: \"/tmp/site; $(do-not-run)\""));
-    assertTrue(preview.contains("Environment: {LANG=C, LC_ALL=C, PATH=/usr/bin:/bin, TZ=UTC}"));
+    assertTrue(preview.contains("Environment: " + new TreeMap<>(engine.environment())));
   }
 }

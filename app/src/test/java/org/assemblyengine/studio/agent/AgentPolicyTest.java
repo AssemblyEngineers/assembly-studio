@@ -529,7 +529,8 @@ class AgentPolicyTest {
             "CLAUDE_CODE_USE_ANTHROPIC_AWS",
             "CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD",
             "CLAUDE_CODE_USE_MANTLE",
-            "NODE_EXTRA_CA_CERTS")) shell.put(name, "kept " + name);
+            "NODE_EXTRA_CA_CERTS",
+            "AE_LOG")) shell.put(name, "kept " + name);
     var dropped =
         List.of(
             "GITEA_TOKEN",
