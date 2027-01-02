@@ -82,8 +82,8 @@ def install(root, *, unchanged=False):
     result = subprocess.run(
         [str(ROOT / "gradlew"), "-p", str(root), "--offline", "--max-workers=2", "--console=plain",
          ":installDist", f"-PmacAppBundle={root / 'unused.app'}"],
-        cwd=root, timeout=180, check=True, text=True, stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT)
+        cwd=root, timeout=180, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    assert result.returncode == 0, result.stdout
     if unchanged:
         assert ":installDist UP-TO-DATE" in result.stdout, result.stdout
 
