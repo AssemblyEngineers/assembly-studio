@@ -84,10 +84,13 @@ public final class InlineFindings {
     }
   }
 
+  /// Keep the line that led to the card across an asynchronous jump to another file.
+  record MarkedLine(AeEditor editor, int line) {}
+
   /// Opens the card for `shown` at the caret, if its file is the selected editor's.
   ///
   /// @return the card, or null when the finding is in another file
-  @Nullable FindingCard show(Findings.Finding shown) {
+  @Nullable FindingCard show(Findings.Finding shown, @Nullable MarkedLine origin) {
     var active = editor.selectedEditor();
     if (active == null || !active.file().toString().equals(diagnosticOf(shown).file())) return null;
     if (shownIn != null && shownIn != active) shownIn.hideCard();
@@ -96,7 +99,10 @@ public final class InlineFindings {
     line = active.area().getCaretLineNumber();
     var opened = new FindingCard(message(shown), () -> run.accept("finding.close"));
     card = opened;
-    if (navigation != null) opened.links(diagnosticOf(shown), navigation, relatedAt(active, shown));
+    if (navigation != null) {
+      var marked = origin == null ? new MarkedLine(active, line) : origin;
+      opened.links(diagnosticOf(shown), navigation, relatedAt(marked, shown));
+    }
     opened.bindFindingKeys(run::accept);
     active.showCard(line, opened, false);
     opened.scrollRectToVisible(new Rectangle(opened.getSize()));
@@ -177,14 +183,15 @@ public final class InlineFindings {
   }
 
   /// A line has one gutter mark. Its card also offers every other finding linked to the line.
-  private List<FindingCard.RelatedAction> relatedAt(AeEditor active, Findings.Finding shown) {
+  private List<FindingCard.RelatedAction> relatedAt(MarkedLine marked, Findings.Finding shown) {
+    var active = marked.editor();
     var others = new ArrayList<FindingCard.RelatedAction>();
     var text = active.area().getText();
     for (var live : findings.live()) {
       if (live.equals(shown)) continue;
       var diagnostic = diagnosticOf(live);
       for (var link : diagnostic.related()) {
-        if (line != link.range().line()
+        if (marked.line() != link.range().line()
             || !active.file().equals(link.file())
             || !link.matches(text)) continue;
         others.add(
@@ -192,7 +199,7 @@ public final class InlineFindings {
                 link.label(),
                 () -> {
                   if (lsp.diagnostics().contains(diagnostic)
-                      && link.matches(active.area().getText())) open.accept(live);
+                      && link.matches(active.area().getText())) openFromMark(live, marked);
                 }));
       }
     }
@@ -213,10 +220,15 @@ public final class InlineFindings {
                 icon,
                 () -> {
                   if (lsp.diagnostics().contains(diagnostic)
-                      && link.matches(active.area().getText())) open.accept(live);
+                      && link.matches(active.area().getText()))
+                    openFromMark(live, new MarkedLine(active, link.range().line()));
                 }));
       }
     }
+  }
+
+  private void openFromMark(Findings.Finding live, MarkedLine marked) {
+    if (navigation != null) navigation.open(live, marked);
   }
 
   private boolean current(@Nullable String text) {

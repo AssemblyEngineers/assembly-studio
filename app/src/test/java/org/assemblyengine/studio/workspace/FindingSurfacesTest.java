@@ -150,6 +150,75 @@ class FindingSurfacesTest {
   }
 
   @Test
+  void twoFindingsLinkedToTheSameLineAreBothReachableFromItsMark() throws Exception {
+    try (var surface =
+        new Surface(
+            Theme.DARK,
+            "",
+            false,
+            "sample",
+            List.of(Path.of("site.ae"), Path.of("piece.ae"), Path.of("third.ae")))) {
+      var piece = Path.of("piece.ae");
+      surface.await(() -> piece.equals(surface.editor.currentFile()));
+      var editor = surface.editor.selectedEditor();
+      var text = surface.editor.currentText();
+      var first = linkedFinding("site.ae", "First reference", text);
+      var second = linkedFinding("third.ae", "Second reference", text);
+      Files.writeString(root.resolve("third.ae"), "site test {}\n");
+      surface.language.diagnostics = List.of(first, second);
+      surface.language.fire();
+      surface.await(() ->
+          editor.hasFindingAt(0) && FindingsTestHooks.live(surface.view.allFindings()).size() == 2);
+      SwingUtilities.invokeAndWait(() -> editor.openFindingAt(0));
+      surface.await(() ->
+          surface.editor.currentFile().equals(Path.of("site.ae"))
+              && surface.editor.selectedEditor().cardOpen());
+      SwingUtilities.invokeAndWait(() -> {
+        var choice =
+            assertInstanceOf(
+                AbstractButton.class,
+                named(surface.editor.selectedEditor().area(), "findingOnSameLine"));
+        assertEquals("Second reference", choice.getText());
+        choice.doClick();
+      });
+      surface.await(() ->
+          surface.editor.currentFile().equals(Path.of("third.ae"))
+              && surface.editor.selectedEditor().cardOpen());
+      SwingUtilities.invokeAndWait(() -> {
+        var choice =
+            assertInstanceOf(
+                AbstractButton.class,
+                named(surface.editor.selectedEditor().area(), "findingOnSameLine"));
+        assertEquals("First reference", choice.getText());
+      });
+    }
+  }
+
+  private static Diagnostic linkedFinding(String file, String label, String text) {
+    var link =
+        new FindingPlace(Path.of("piece.ae"), new Diagnostic.SourceRange(0, 0, 10), label, text);
+    return new Diagnostic(
+        file,
+        0,
+        5,
+        9,
+        1,
+        "AE2005",
+        null,
+        null,
+        "Repeated name",
+        null,
+        "",
+        "",
+        null,
+        true,
+        null,
+        null,
+        null,
+        new Diagnostic.Evidence(0, "Name", List.of(link), "site test {}\n"));
+  }
+
+  @Test
   void aChangedClosedFileOpensAtAClampedPointWithoutMarkingNewText() throws Exception {
     try (var surface = new Surface(Theme.DARK, "", false)) {
       var file = Path.of("piece.ae");
@@ -1079,6 +1148,11 @@ class FindingSurfacesTest {
     }
 
     Surface(Theme theme, String trailer, boolean elements, String element) throws Exception {
+      this(theme, trailer, elements, element, List.of(Path.of("site.ae"), Path.of("piece.ae")));
+    }
+
+    Surface(Theme theme, String trailer, boolean elements, String element, List<Path> files)
+        throws Exception {
       language = new Language(element);
       language.elements = elements;
       root = root.toRealPath();
@@ -1088,9 +1162,7 @@ class FindingSurfacesTest {
                   .replace("test_piece sample", "test_piece " + element)
               + trailer);
       Files.writeString(root.resolve("site.ae"), "site test {}\n");
-      var site =
-          DemoSiteFixture.localWithFakeLanguage(
-              root, language.server, List.of(Path.of("site.ae"), Path.of("piece.ae")));
+      var site = DemoSiteFixture.localWithFakeLanguage(root, language.server, files);
       SwingUtilities.invokeAndWait(() -> {
         StudioTheme.install(theme);
         var mutations = new MutationRuns();

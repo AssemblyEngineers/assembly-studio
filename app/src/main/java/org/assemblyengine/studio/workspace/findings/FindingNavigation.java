@@ -59,11 +59,16 @@ public final class FindingNavigation {
 
   /// Opens a finding on its card beside the source, or at its source when it has no diagnostic.
   public void open(Findings.Finding finding) {
+    open(finding, null);
+  }
+
+  void open(Findings.Finding finding, InlineFindings.@Nullable MarkedLine origin) {
     navigate(
         DiagnosticLocation.fromFinding(finding),
         finding.diagnostic(),
         finding,
-        finding.diagnostic() == null ? Presentation.SOURCE : Presentation.INLINE);
+        finding.diagnostic() == null ? Presentation.SOURCE : Presentation.INLINE,
+        origin);
   }
 
   /// Opens a finding at its source line, with no card.
@@ -72,12 +77,13 @@ public final class FindingNavigation {
         DiagnosticLocation.fromFinding(finding),
         finding.diagnostic(),
         finding,
-        Presentation.SOURCE);
+        Presentation.SOURCE,
+        null);
   }
 
   /// Opens the diagnostic's file with the caret on the start of its range.
   public void goTo(LanguageServer.@Nullable Diagnostic diagnostic) {
-    navigate(DiagnosticLocation.from(diagnostic), diagnostic, null, Presentation.SOURCE);
+    navigate(DiagnosticLocation.from(diagnostic), diagnostic, null, Presentation.SOURCE, null);
   }
 
   /// Opens the listed finding of this diagnostic as [#open] does, or its source when none is
@@ -112,7 +118,7 @@ public final class FindingNavigation {
     editor.open(
         Optional.of(target),
         () -> !closed && asked.equals(place.get()) && current.getAsBoolean(),
-        result -> arrival.arrived(result, null, Presentation.SOURCE));
+        result -> arrival.arrived(result, null, Presentation.SOURCE, null));
   }
 
   /// Drops every jump still waiting for its file, and ignores later ones.
@@ -124,7 +130,8 @@ public final class FindingNavigation {
       Optional<DiagnosticLocation> location,
       LanguageServer.@Nullable Diagnostic diagnostic,
       Findings.@Nullable Finding finding,
-      Presentation presentation) {
+      Presentation presentation,
+      InlineFindings.@Nullable MarkedLine origin) {
     if (closed) return;
     var asked = place.get();
     boolean live = diagnostic != null && lsp.diagnostics().contains(diagnostic);
@@ -134,6 +141,6 @@ public final class FindingNavigation {
             !closed
                 && asked.equals(place.get())
                 && (!live || lsp.diagnostics().contains(diagnostic)),
-        result -> arrival.arrived(result, finding, presentation));
+        result -> arrival.arrived(result, finding, presentation, origin));
   }
 }
