@@ -22,11 +22,13 @@ import org.jspecify.annotations.Nullable;
 
 /// One setting's save, from the edit a control submits to the host's answer.
 ///
-/// An edit is first decided: declined, staged for required setup, unchanged, or sent. Only a sent
-/// edit starts a write. The host may answer inside [MemberForm.Submit#change], so the write, its
-/// address and its submitted text are recorded before the host is called. An answer that arrives
-/// after [#close] still ends the write, clears the controls' pending state, tells the host about an
-/// applied unchecked level and settles the edit; it changes nothing else.
+/// An edit is first decided: declined, staged for required setup, held in a draft, unchanged, or
+/// sent. Only a sent edit starts a write. An edit is held while a row lacks something it requires,
+/// because the engine would refuse the whole list. The host may answer inside
+/// [MemberForm.Submit#change], so the write, its address and its submitted text are recorded before
+/// the host is called. An answer that arrives after [#close] still ends the write, clears the
+/// controls' pending state, tells the host about an applied unchecked level and settles the edit;
+/// it changes nothing else.
 ///
 /// A save that waited for a design check and was then not made leaves typed text in its field, so
 /// the person can send it again, and puts every other control back to the design's value.
@@ -46,6 +48,9 @@ final class EditSubmissions {
     boolean queues();
 
     void staged(MemberInputs.Edit edit, Member member, boolean structural);
+
+    /// The edit leaves a list that cannot be saved yet, or back at what the draft started from.
+    void held(MemberInputs.Edit edit, Member member, boolean structural);
 
     void accepted(Accepted accepted);
 
@@ -70,6 +75,7 @@ final class EditSubmissions {
   private enum Decision {
     DECLINED,
     STAGED,
+    HELD,
     UNCHANGED,
     SENT
   }
@@ -219,11 +225,24 @@ final class EditSubmissions {
         if (number != null) number.submissionDeclined();
       }
       case STAGED -> outcome.staged(edit, m, structural);
+      case HELD -> {
+        if (edit.text() != null) ValueControl.accept(edit.text(), edit.text().getText());
+        refusals.clear(edit.address());
+        outcome.held(edit, m, structural);
+      }
       case UNCHANGED -> {
         if (edit.text() != null) ValueControl.accept(edit.text(), edit.text().getText());
         refusals.clear(edit.address());
       }
-      case SENT -> send(m, edit, structural);
+      case SENT -> {
+        var draft = values.draft(m);
+        boolean list = MemberCollections.isList(edit.value());
+        // The draft keeps what was entered, so a refusal loses none of it and the next edit builds
+        // on it.
+        if (draft != null && list) values.startDraft(draft.showing(edit.value()));
+        // Saving a drafted list also takes away its note and its Cancel button.
+        send(m, edit, structural || draft != null && list);
+      }
     }
   }
 
@@ -231,9 +250,21 @@ final class EditSubmissions {
     if (!outcome.accepting(m, next) || write.pending() && !outcome.queues())
       return Decision.DECLINED;
     if (outcome.staging()) return Decision.STAGED;
+    if (held(m, next)) return write.pending(m.name()) ? Decision.DECLINED : Decision.HELD;
     // A save still waiting will change the value, so going back to today's is an edit too.
     if (!write.pending(m.name()) && unchanged(m, next)) return Decision.UNCHANGED;
     return Decision.SENT;
+  }
+
+  /// A row that was already incomplete in the design does not hold back an edit beside it.
+  private boolean held(Member member, @Nullable MemberValue next) {
+    var draft = values.draft(member);
+    if (next == null || !MemberCollections.isList(next)) return false;
+    if (draft != null
+        && (next.equals(draft.base()) || draft.base() == null && FormValues.rowCount(next) == 0))
+      return true;
+    var base = draft != null ? draft.base() : values.written(member);
+    return values.missing(member, next) > values.missing(member, base);
   }
 
   private boolean unchanged(Member member, @Nullable MemberValue next) {

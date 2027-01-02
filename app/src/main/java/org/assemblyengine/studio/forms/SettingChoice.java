@@ -25,6 +25,7 @@ sealed interface SettingChoice {
       case RevealExisting r -> false;
       case StartDrawing d -> false;
       case OpenDraft o -> false;
+      case StartList l -> false;
     };
   }
 
@@ -93,6 +94,20 @@ sealed interface SettingChoice {
     @Override
     public String description() {
       return "Opens an empty field. Nothing is written until you enter a value.";
+    }
+  }
+
+  /// Opens a list with nothing in it. An empty list says nothing, so writing one would only leave
+  /// an empty setting behind if the person stops here.
+  record StartList(Member member, MemberValue empty) implements SettingChoice {
+    @Override
+    public String label() {
+      return "Start a list";
+    }
+
+    @Override
+    public String description() {
+      return "Opens an empty list. Nothing is written until you add to it.";
     }
   }
 

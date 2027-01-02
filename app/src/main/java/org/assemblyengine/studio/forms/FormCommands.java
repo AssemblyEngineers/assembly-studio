@@ -31,7 +31,7 @@ final class FormCommands {
     /// Sends a record list with one field of the target's row changed; null removes the field.
     void changeField(ActionTarget target, @Nullable MemberValue next);
 
-    void endDraft(SettingDraft.Ending ending);
+    void endDraft(Member member, SettingDraft.Ending ending);
 
     /// The reference list that commands act on now, or null.
     @Nullable ReferenceList activeReference();
@@ -226,13 +226,13 @@ final class FormCommands {
 
   private @Nullable FormAction cancelDraftChoice(@Nullable ActionTarget target) {
     if (target == null || !values.isDraft(target.member())) return null;
-    // The target is the draft's member, so there is a draft.
-    var cancelled = Objects.requireNonNull(values.draft());
+    var cancelled = target.member();
     return FormAction.ready(
             () -> {
-              if (values.draft() == cancelled) edits.endDraft(SettingDraft.Ending.CANCELED);
+              if (values.isDraft(cancelled))
+                edits.endDraft(cancelled, SettingDraft.Ending.CANCELED);
             })
-        .when(() -> canSet(cancelled.member()));
+        .when(() -> canSet(cancelled));
   }
 
   private @Nullable FormAction removeSettingChoice(
@@ -297,15 +297,9 @@ final class FormCommands {
                 ? () -> edits.change(member, p.initial(member.type(), member.words()))
                 : () -> editList(member, current, target.row(), true))
         .when(() ->
-            (first || isRowList(current))
+            (first || MemberCollections.isList(current))
                 && canSet(member)
                 && (drawing == null || !ShapeAddresses.draws(member)));
-  }
-
-  private static boolean isRowList(@Nullable MemberValue value) {
-    return value instanceof MemberValue.RecordsValue
-        || value instanceof MemberValue.ElementsValue
-        || value instanceof MemberValue.PositionsValue;
   }
 
   private void editList(Member member, @Nullable MemberValue current, int row, boolean add) {
