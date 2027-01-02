@@ -14,10 +14,12 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Predicate;
+import java.util.function.Supplier;
 import javax.swing.Box;
 import javax.swing.JComponent;
 import javax.swing.SwingUtilities;
@@ -34,6 +36,7 @@ import org.assemblyengine.studio.extensions.ExtensionCalls;
 import org.assemblyengine.studio.extensions.ExtensionCalls.Notice;
 import org.assemblyengine.studio.extensions.ExtensionSession;
 import org.assemblyengine.studio.extensions.ExtensionSession.LoadedModule;
+import org.assemblyengine.studio.extensions.LoadChoice;
 import org.assemblyengine.studio.extensions.ModuleContext;
 import org.assemblyengine.studio.extensions.WorldModuleFiles;
 import org.assemblyengine.studio.lsp.DesignState;
@@ -1186,28 +1189,31 @@ final class ExtensionWorkspace implements WorkspaceExtensions, ElementSolveWorkf
     camera.close();
   }
 
-  static boolean ask(Component owner, String name, String fingerprint, Consumer<Boolean> reply) {
+  static LoadChoice ask(
+      Component owner, String name, String fingerprint, Consumer<LoadChoice> reply) {
     if (GraphicsEnvironment.isHeadless() || !owner.isShowing()) {
       throw new IllegalStateException("Extension consent requires a visible Studio window");
     }
     var scaffold = loadConfirmation(name, fingerprint);
-    var load = replyOnChoice(scaffold, reply);
+    var choice = replyOnChoice(scaffold, reply);
     scaffold.showModal(owner, "Load extension");
-    return load.getAsBoolean();
+    return choice.get();
   }
 
   /// Gives `reply` the choice as it is made, and answers what it was. Every way out of the dialog
-  /// is a dismissal, and only one by the primary button loads. The reply cannot wait for
-  /// `showModal` to return, which a dialog opened later in another window holds back.
-  static BooleanSupplier replyOnChoice(DialogScaffold scaffold, Consumer<Boolean> reply) {
-    var load = new boolean[1];
-    scaffold.onDismiss(() -> reply.accept(load[0]));
+  /// is a dismissal. Studio remembers the answer, so only a button makes a choice: Escape and a
+  /// window that closes leave it open. The reply cannot wait for `showModal` to return, which a
+  /// dialog opened later in another window holds back.
+  static Supplier<LoadChoice> replyOnChoice(DialogScaffold scaffold, Consumer<LoadChoice> reply) {
+    var choice = new AtomicReference<>(LoadChoice.NONE);
+    scaffold.onDismiss(() -> reply.accept(choice.get()));
     requireNonNull(scaffold.primaryButton(), "A question to load a module has a primary button.")
         .addActionListener(event -> {
-          load[0] = true;
+          choice.set(LoadChoice.LOAD);
           scaffold.dismiss();
         });
-    return () -> load[0];
+    scaffold.onCloseButton(() -> choice.set(LoadChoice.DO_NOT_LOAD));
+    return choice::get;
   }
 
   static DialogScaffold loadConfirmation(String name, String fingerprint) {

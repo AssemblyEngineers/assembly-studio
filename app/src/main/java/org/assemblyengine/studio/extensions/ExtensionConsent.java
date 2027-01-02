@@ -94,7 +94,7 @@ final class ExtensionConsent {
 
   /// One window's readiness to ask.
   private record Offer(String name, String fingerprint, LoadPrompt prompt, Executor asker) {
-    boolean ask(Consumer<Boolean> reply) {
+    LoadChoice ask(Consumer<LoadChoice> reply) {
       return prompt.ask(name, fingerprint, reply);
     }
   }
@@ -123,6 +123,7 @@ final class ExtensionConsent {
     private final CompletableFuture<Boolean> answer = new CompletableFuture<>();
     private final CompletableFuture<Void> lookedUp = new CompletableFuture<>();
     private final SharedQuestion question = new SharedQuestion(this::current);
+    private volatile boolean leftOpen;
 
     private LoadDecision(Permission permission, long revision) {
       this.permission = permission;
@@ -139,6 +140,12 @@ final class ExtensionConsent {
 
     CompletableFuture<Boolean> answer() {
       return answer.copy();
+    }
+
+    /// Whether the answer is no only because the question was closed without a choice, so that
+    /// nothing was saved.
+    boolean leftOpen() {
+      return leftOpen;
     }
 
     boolean current() {
@@ -177,7 +184,7 @@ final class ExtensionConsent {
   private static final class SharedQuestion {
     private final BooleanSupplier current;
     private final List<Offer> offers = new ArrayList<>();
-    private final CompletableFuture<Boolean> reply = new CompletableFuture<>();
+    private final CompletableFuture<LoadChoice> reply = new CompletableFuture<>();
 
     /// No saved answer was found, so offers go to their askers.
     private boolean open;
@@ -200,7 +207,7 @@ final class ExtensionConsent {
       return open;
     }
 
-    CompletableFuture<Boolean> open() {
+    CompletableFuture<LoadChoice> open() {
       List<Offer> waiting;
       synchronized (this) {
         open = true;
@@ -230,9 +237,9 @@ final class ExtensionConsent {
         if (!current.getAsBoolean() || asking != null || !offers.contains(offer)) return;
         asking = offer;
       }
-      boolean returned;
+      LoadChoice returned;
       try {
-        returned = offer.ask(allowed -> answer(offer, allowed));
+        returned = offer.ask(choice -> answer(offer, choice));
       } catch (Throwable failure) {
         if (settle(offer)) reply.completeExceptionally(failure);
         else
@@ -246,8 +253,8 @@ final class ExtensionConsent {
     // This can run inside a click. The only thing waiting on `reply` is the save, which goes to the
     // consent executor, so no module code runs here: each window hears once the save is done and
     // loads in an EDT event of its own.
-    private void answer(Offer offer, boolean allowed) {
-      if (settle(offer)) reply.complete(allowed);
+    private void answer(Offer offer, LoadChoice choice) {
+      if (settle(offer)) reply.complete(choice);
     }
 
     // False once the offer has replied, and when it was withdrawn before it did.
@@ -308,7 +315,15 @@ final class ExtensionConsent {
       if (saved.isPresent()) return CompletableFuture.completedFuture(saved.get().allowed());
       var reply = decision.question.open();
       decision.lookedUp.complete(null);
-      return reply.thenApplyAsync(allowed -> saveReply(decision, name, allowed), io);
+      return reply.thenApplyAsync(choice -> settleChoice(decision, name, choice), io);
+    }
+
+    private boolean settleChoice(LoadDecision decision, String name, LoadChoice choice) {
+      if (choice == LoadChoice.NONE) {
+        decision.leftOpen = true;
+        return false;
+      }
+      return saveReply(decision, name, choice == LoadChoice.LOAD);
     }
 
     private void withdraw(LoadDecision decision, Executor asker) {

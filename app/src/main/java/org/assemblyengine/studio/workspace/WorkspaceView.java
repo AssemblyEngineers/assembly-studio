@@ -66,6 +66,7 @@ import org.assemblyengine.studio.demo.RecordedSite;
 import org.assemblyengine.studio.documents.WorkspaceEditApplier;
 import org.assemblyengine.studio.extensions.ExtensionCalls;
 import org.assemblyengine.studio.extensions.ExtensionSession;
+import org.assemblyengine.studio.extensions.LoadChoice;
 import org.assemblyengine.studio.findings.Findings;
 import org.assemblyengine.studio.kits.KitDocument;
 import org.assemblyengine.studio.kits.KitEditor;
@@ -5116,7 +5117,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     }
 
     @Override
-    public boolean loadsModule(String name, String fingerprint, Consumer<Boolean> reply) {
+    public LoadChoice loadsModule(String name, String fingerprint, Consumer<LoadChoice> reply) {
       return dialogs.decideLoadModule(name, fingerprint, reply);
     }
 

@@ -379,7 +379,7 @@ public final class ExtensionSession implements AutoCloseable {
       // which permission will be saved the next time this site opens.
       if (!decision.current()) return Recovery.REOPEN_SITE;
       if (!answer.isCompletedExceptionally() && Boolean.FALSE.equals(answer.getNow(null)))
-        return Recovery.FORGET_DECISION;
+        return decision.leftOpen() ? Recovery.REOPEN_SITE : Recovery.FORGET_DECISION;
       return Recovery.REVIEW_NOTICE;
     }
   }
