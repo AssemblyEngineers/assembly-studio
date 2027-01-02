@@ -73,12 +73,22 @@ public final class WorldFolder implements AutoCloseable {
     A read(V view) throws IOException;
   }
 
+  /// A folder kept open to be looked into again, with what it was when it was walked to.
+  private record Kept(SecureDirectoryStream<Path> directory, @Nullable Object key) {}
+
+  private static final int MOST_KEPT = 16;
+
   private final Path root;
   private final Path real;
   private final SecureDirectoryStream<Path> held;
 
   /// The folders the action put files in, with what each was then.
   private final Map<Path, Object> filled = new LinkedHashMap<>();
+
+  /// The folders looked into last, the one used longest ago first. An accept in a world of some
+  /// thousand files asks about its entries some hundred thousand times, and walking to each of
+  /// those takes several times longer than everything else it does.
+  private final Map<Path, Kept> kept = new LinkedHashMap<>(MOST_KEPT, 0.75f, true);
 
   private WorldFolder(Path root, Path real, SecureDirectoryStream<Path> held) {
     this.root = root;
@@ -126,7 +136,10 @@ public final class WorldFolder implements AutoCloseable {
 
   @Override
   public void close() throws IOException {
-    held.close();
+    try (held) {
+      for (var folder : kept.values()) folder.directory().close();
+      kept.clear();
+    }
   }
 
   /// Refuses when a folder the action changed is no longer the folder at its name, from the path of
@@ -179,18 +192,18 @@ public final class WorldFolder implements AutoCloseable {
   /// Opens a file below `root`. The options must include [java.nio.file.LinkOption#NOFOLLOW_LINKS].
   public static FileChannel channel(Path root, Path relative, Set<? extends OpenOption> options)
       throws IOException {
+    var holder = heldAt(root);
+    if (holder != null) return syncable(holder.open(relative, options));
     try (var directory = directory(root, relative.getParent())) {
       step(options.contains(WRITE) ? "write" : "open", relative);
-      var opened = directory.newByteChannel(relative.getFileName(), options);
-      if (opened instanceof FileChannel file) {
-        var holder = heldAt(root);
-        if (holder != null && options.contains(WRITE))
-          holder.remember(directory, relative.getParent());
-        return file;
-      }
-      opened.close();
-      throw new IOException("The filesystem cannot sync solver files.");
+      return syncable(directory.newByteChannel(relative.getFileName(), options));
     }
+  }
+
+  private static FileChannel syncable(SeekableByteChannel opened) throws IOException {
+    if (opened instanceof FileChannel file) return file;
+    opened.close();
+    throw new IOException("The filesystem cannot sync solver files.");
   }
 
   /// Forces the names in a folder to disk.
@@ -304,11 +317,50 @@ public final class WorldFolder implements AutoCloseable {
       step("look", relative);
       return read.read(Objects.requireNonNull(held.getFileAttributeView(type)));
     }
-    try (var parent = descend(relative.getParent())) {
-      step("look", relative);
-      return read.read(
-          Objects.requireNonNull(
-              parent.getFileAttributeView(relative.getFileName(), type, NOFOLLOW_LINKS)));
+    var parent = lookInto(relative.getParent());
+    step("look", relative);
+    return read.read(
+        Objects.requireNonNull(
+            parent.getFileAttributeView(relative.getFileName(), type, NOFOLLOW_LINKS)));
+  }
+
+  /// The folder at `relative`, to reach one entry of it. It is this object's to close.
+  ///
+  /// A folder walked to before is used again only while its name still leads to it, which one
+  /// question by name tells. Otherwise it is walked to anew, so that a swapped folder is refused as
+  /// it is everywhere else. Only that question goes by name; nothing is taken from its answer.
+  private SecureDirectoryStream<Path> lookInto(@Nullable Path relative) throws IOException {
+    step("enter", relative == null ? ROOT : relative);
+    if (relative == null) return held;
+    var before = kept.get(relative);
+    if (before != null) {
+      if (before.key() != null && before.key().equals(named(relative))) return before.directory();
+      kept.remove(relative);
+      before.directory().close();
+    }
+    var directory = walk(held.newDirectoryStream(HERE, NOFOLLOW_LINKS), relative);
+    try {
+      kept.put(relative, new Kept(directory, fileKey(directory)));
+    } catch (IOException | RuntimeException failure) {
+      directory.close();
+      throw failure;
+    }
+    if (kept.size() > MOST_KEPT) {
+      var oldest = kept.values().iterator();
+      var dropped = oldest.next();
+      oldest.remove();
+      dropped.directory().close();
+    }
+    return directory;
+  }
+
+  /// What the name leads to now, or null where that cannot be asked.
+  private @Nullable Object named(Path relative) {
+    try {
+      return Files.readAttributes(root.resolve(relative), BasicFileAttributes.class, NOFOLLOW_LINKS)
+          .fileKey();
+    } catch (IOException unanswered) {
+      return null;
     }
   }
 
@@ -327,12 +379,11 @@ public final class WorldFolder implements AutoCloseable {
   SeekableByteChannel open(
       Path relative, Set<? extends OpenOption> options, FileAttribute<?>... attributes)
       throws IOException {
-    try (var parent = descend(relative.getParent())) {
-      step(options.contains(WRITE) ? "write" : "open", relative);
-      var channel = parent.newByteChannel(relative.getFileName(), options, attributes);
-      if (options.contains(WRITE)) remember(parent, relative.getParent());
-      return channel;
-    }
+    var parent = lookInto(relative.getParent());
+    step(options.contains(WRITE) ? "write" : "open", relative);
+    var channel = parent.newByteChannel(relative.getFileName(), options, attributes);
+    if (options.contains(WRITE)) remember(parent, relative.getParent());
+    return channel;
   }
 
   private SecureDirectoryStream<Path> descend(@Nullable Path relative) throws IOException {
