@@ -25,6 +25,7 @@ import java.time.Duration;
 import java.util.AbstractMap;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -407,7 +408,16 @@ class KitPreviewCanvasTest {
       fresh.setSize(200, 200);
       fresh.show(both);
     });
-    assertArrayEquals(picture(fresh), shown, "as a new preview of the same world draws it");
+    int[] expected = picture(fresh);
+    // The software renderer now and then rounds one color the other way, in either preview.
+    // Textures from the wrong places differ in every draw.
+    for (int i = 0;
+        i < View3dPaneTest.DRAWS_BEFORE_COMPARING && !Arrays.equals(expected, shown);
+        i++) {
+      shown = drawnAgain(canvas);
+      expected = drawnAgain(fresh);
+    }
+    assertArrayEquals(expected, shown, "as a new preview of the same world draws it");
     onEdt(() -> {
       canvas.close();
       fresh.close();
@@ -660,6 +670,15 @@ class KitPreviewCanvasTest {
           image.getRGB(0, 0, image.getWidth(), image.getHeight(), null, 0, image.getWidth()));
     });
     return pixels.get();
+  }
+
+  /// The picture of a new draw, which a preview makes only when something about it changed.
+  private static int[] drawnAgain(KitPreviewCanvas canvas) throws Exception {
+    var size = canvas.getSize();
+    onEdt(() -> canvas.setSize(size.width + 1, size.height));
+    picture(canvas);
+    onEdt(() -> canvas.setSize(size));
+    return picture(canvas);
   }
 
   /// The middle pixel of the preview as it paints now.

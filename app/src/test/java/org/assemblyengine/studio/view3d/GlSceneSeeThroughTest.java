@@ -142,6 +142,7 @@ class GlSceneSeeThroughTest {
     // The eye is at z 28, inside the margin; the wall at z 29 stands between it and the cells.
     upload(List.of(wall(0, 29, 0xFF, 0x00, 0x00)), cells(RUN));
     assertColor(RED, draw(inside, List.of(), null), inside, new double[] {32, 12, 30}, "off");
+    for (int i = 0; i < View3dPaneTest.DRAWS_BEFORE_COMPARING; i++) draw(inside, ELEMENT, null);
     assertColor(GREEN, draw(inside, ELEMENT, null), inside, new double[] {32, 12, 30}, "on");
   }
 

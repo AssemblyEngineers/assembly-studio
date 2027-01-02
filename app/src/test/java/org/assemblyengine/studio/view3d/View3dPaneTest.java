@@ -2842,6 +2842,12 @@ public class View3dPaneTest {
     assertTrue(pane.hasFrame(), "a frame arrived");
   }
 
+  /// How often to draw a view before its pixels are compared. Apple's software renderer draws the
+  /// first uses of a shader wrong, three to six of them where it was measured, and leaves out part
+  /// of the ground grid for example. Graphics hardware must be right the first time.
+  static final int DRAWS_BEFORE_COMPARING =
+      "1".equals(System.getenv("STUDIO_SOFTWARE_OPENGL")) ? 12 : 0;
+
   /// Starts an unmounted pane and waits for the requested scene to reach the event thread.
   public static void awaitCurrentSceneFrame(View3dPane pane) throws Exception {
     SwingUtilities.invokeAndWait(pane::startForTest);

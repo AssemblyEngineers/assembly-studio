@@ -44,6 +44,9 @@ class CutRegionScreenshotTest {
     });
     try {
       View3dPaneTest.awaitCurrentSceneFrame(pane[0]);
+      for (int i = 0; i < View3dPaneTest.DRAWS_BEFORE_COMPARING; i++) {
+        cut(pane[0], i % 2 == 0 ? CutRegion.above(1000) : null);
+      }
       var none = shoot(pane[0], "cut-region-none-" + theme.id());
       assertTower(pane[0], scene, NEAR_TOWER_TOP, true);
       assertTower(pane[0], scene, FAR_TOWER_TOP, true);
