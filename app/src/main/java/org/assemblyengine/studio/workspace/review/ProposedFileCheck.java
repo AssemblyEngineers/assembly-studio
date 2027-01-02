@@ -93,14 +93,19 @@ record ProposedFileCheck(
         Map<String, FileDecision> decisions,
         List<Path> dirtyDesign,
         Function<Path, Optional<String>> buffer,
-        List<Finding> findingsInFiles) {
+        ReviewFindings reviewed) {
       return switch (savedText(
           review,
           decisions,
           dirtyDesign,
           buffer,
           file -> ReviewDecisions.isPending(file, decisions))) {
-        case MATCHES -> assess(findingsInFiles);
+        case MATCHES ->
+            evaluate(
+                engine(),
+                reviewed,
+                stamp == null ? null : unplaced(stamp.context()),
+                stamp != null && stamp.failedSource());
         case CHANGED_FILE_DIFFERS -> openEdits();
         case OTHER_FILE_DIFFERS -> mixedInputs();
       };
@@ -188,6 +193,11 @@ record ProposedFileCheck(
     Optional<ReviewCompile> compile() {
       return retained.map(snapshot -> new ReviewCompile(connection, snapshot));
     }
+
+    boolean failedSource() {
+      return (state == LanguageServer.State.READY || state == LanguageServer.State.PAUSED)
+          && completed.filter(check -> !check.bound()).isPresent();
+    }
   }
 
   static ProposedFileCheck held() {
@@ -219,7 +229,27 @@ record ProposedFileCheck(
   }
 
   static ProposedFileCheck evaluate(
+      EngineState engine,
+      ReviewFindings reviewed,
+      @Nullable String unplaced,
+      boolean failedSource) {
+    var files = reviewed.inFiles();
+    var solves = files.stream().filter(f -> Findings.NEEDS_SOLVE.equals(f.severity())).count();
+    return evaluate(
+        engine, files.size(), solves, unplaced, failedSource && reviewed.outsideOnly() > 0);
+  }
+
+  static ProposedFileCheck evaluate(
       EngineState engine, int findings, long solves, @Nullable String unplaced) {
+    return evaluate(engine, findings, solves, unplaced, false);
+  }
+
+  private static ProposedFileCheck evaluate(
+      EngineState engine,
+      int findings,
+      long solves,
+      @Nullable String unplaced,
+      boolean failedOutside) {
     if (engine.running()) return stale("Checking the proposed files…");
     if (!engine.chosenInputs()) {
       var stop = engine.stop();
@@ -232,8 +262,17 @@ record ProposedFileCheck(
           stop.retry() ? "language.retry-design-checks" : "language.restart",
           false);
     }
-    if (findings == 0 && !engine.current())
-      return stale("The engine has not checked the proposed files.");
+    if (findings == 0 && !engine.current()) {
+      if (!failedOutside || engine.stop() != null)
+        return stale("The engine has not checked the proposed files.");
+      // A deleted declaration can break a reference in a file the agent never changed. The failed
+      // check settles that finding, but the retained cells still belong to the earlier binding.
+      return new ProposedFileCheck(
+          Standing.CURRENT,
+          "No findings in the changed files. Their cells were not checked.",
+          null,
+          false);
+    }
     return new ProposedFileCheck(
         Standing.CURRENT, changedFilesCheck(findings, solves, unplaced), null, solves > 0);
   }

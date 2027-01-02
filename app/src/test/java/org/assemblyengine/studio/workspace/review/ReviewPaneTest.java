@@ -258,6 +258,48 @@ public class ReviewPaneTest {
   }
 
   @Test
+  void removingADeclarationWithdrawsCleanKeepWhenAnUntouchedFileStillNamesIt() throws Exception {
+    var review = demoReview();
+    // The deletion of plots/fence.ae leaves a protection in another file naming rent_line.
+    var missing =
+        Findings.fromDiagnostic(
+            new Diagnostic(
+                "plots/guard.ae",
+                2,
+                12,
+                21,
+                1,
+                "AE2490",
+                "guard",
+                "unknown_element",
+                "The protection names a missing element."));
+    var failed = new ProposedFileCheck.Publication(null, List.of(missing)).forReview(review);
+    var settled = new ProposedFileCheck.EngineState(false, true, false, null);
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var pane = new ReviewPane(new Context(), new Heard());
+      pane.showAgent(review, 2, Map.of(), "No findings in the changed files.", null, false, false);
+      var keep = (JButton) action(pane, "proposal.accept");
+      pane.proposalFiles.setFindings(List.of(), 0, ProposedFileCheck.Standing.CURRENT);
+      assertEquals(Buttons.Role.PRIMARY, role(keep));
+
+      var check = ProposedFileCheck.evaluate(settled, failed, null, true);
+      pane.proposalFiles.setFindings(failed, check.standing());
+      assertEquals(Buttons.Role.SECONDARY, role(keep));
+      assertTrue(Buttons.acts(keep));
+      assertEquals(
+          "1 more outside these files stops a plan.",
+          ((JTextComponent) find(pane, "agentFindingsElsewhere")).getText());
+      assertFalse(find(pane, "agentFindingsStanding").isVisible());
+      assertEquals(
+          "No findings in the changed files. Their cells were not checked.", check.message());
+      assertEquals(
+          ProposalFiles.keepMeaning(0, 1),
+          ((JTextComponent) find(pane, "agentKeepMeaning")).getText());
+    });
+  }
+
+  @Test
   void aKitsErrorInTheChangedFilesLeavesKeepAsTheStep() throws Exception {
     var review = demoReview();
     SwingUtilities.invokeAndWait(() -> {
