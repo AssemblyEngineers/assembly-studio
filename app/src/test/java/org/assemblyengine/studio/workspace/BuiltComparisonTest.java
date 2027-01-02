@@ -49,6 +49,7 @@ class BuiltComparisonTest {
     var inspected = PlanInspection.inspect(fixture.site, plan);
     SwingUtilities.invokeAndWait(() -> view.showInspectedPlan(plan, inspected));
     await(() -> view.isActionSelected("scene.toggle-plan"), "the plan's comparison");
+    await(() -> shown(view.view3dPane(), "planChangesClose") != null, "the bar");
   }
 
   private void build() throws Exception {
