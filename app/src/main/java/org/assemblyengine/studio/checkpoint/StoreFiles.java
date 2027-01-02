@@ -9,6 +9,7 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.stream.Stream;
 import org.assemblyengine.studio.contracts.DurableFiles;
+import org.assemblyengine.studio.contracts.WorldFiles;
 
 /// The store folder's own file handling: the hand-written JSON of its manifests and state,
 /// whole-file replacement, and removal of a folder Studio owns. The JSON is written by hand so its
@@ -61,7 +62,11 @@ final class StoreFiles {
   static void deleteTree(Path directory) throws IOException {
     if (!Files.exists(directory, LinkOption.NOFOLLOW_LINKS)) return;
     try (Stream<Path> all = Files.walk(directory)) {
-      for (var path : all.sorted(Comparator.reverseOrder()).toList()) Files.deleteIfExists(path);
+      // A store inside the world is written through the held folder, which has to hear of what
+      // is removed or it would take a dropped checkpoint for a moved folder.
+      for (var path : all.sorted(Comparator.reverseOrder()).toList()) {
+        WorldFiles.deleteIfExists(path);
+      }
     }
   }
 }

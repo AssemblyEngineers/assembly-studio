@@ -5,11 +5,11 @@ import java.io.InputStream;
 import java.nio.ByteBuffer;
 import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
+import org.assemblyengine.studio.contracts.WorldFiles;
 import org.assemblyengine.studio.json.Json;
 import org.jspecify.annotations.Nullable;
 
@@ -27,7 +27,7 @@ final class ArtifactJson {
   private ArtifactJson() {}
 
   static String read(Path path) throws IOException {
-    try (var input = Files.newInputStream(path, LinkOption.NOFOLLOW_LINKS)) {
+    try (var input = WorldFiles.newInputStream(path, LinkOption.NOFOLLOW_LINKS)) {
       return read(input);
     }
   }
@@ -38,7 +38,7 @@ final class ArtifactJson {
 
   /// As [#read(Path)], for a file that has a limit of its own.
   static String read(Path path, int limit) throws IOException {
-    try (var input = Files.newInputStream(path, LinkOption.NOFOLLOW_LINKS)) {
+    try (var input = WorldFiles.newInputStream(path, LinkOption.NOFOLLOW_LINKS)) {
       return read(input, limit);
     }
   }

@@ -50,6 +50,12 @@ jobs:
             $selectors += '--tests', "${snapshot}.refusesNativeWindowsAliases"
             $suites += $snapshot
           }
+          if ($env:RUNNER_OS -eq 'Linux') {
+            # Folders are held open through calls that behave by filesystem and kernel.
+            $swapped = 'org.assemblyengine.studio.proposal.SwappedFolderTest'
+            $selectors += '--tests', $swapped
+            $suites += $swapped
+          }
 
           # The absent setting allows skips but does not remove the terrain setup dependency.
           & $gradle :app:test @selectors -x :app:prepareRealTerrainTiles '-PrealTerrain=absent' '-PtestForks=1' --max-workers=2

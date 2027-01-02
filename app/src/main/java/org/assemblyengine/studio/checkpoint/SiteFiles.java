@@ -5,7 +5,6 @@ import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.AccessDeniedException;
 import java.nio.file.FileVisitResult;
-import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
@@ -28,6 +27,7 @@ import java.util.TreeSet;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
 import org.assemblyengine.studio.contracts.SitePath;
+import org.assemblyengine.studio.contracts.WorldFiles;
 import org.jspecify.annotations.Nullable;
 
 /// Which files of a site a checkpoint covers, and how they are found.
@@ -228,7 +228,7 @@ public final class SiteFiles {
     var result = new TreeSet<String>();
     if (directoryExists(site, "data/solved")) result.add("data/solved");
     if (directoryExists(site, "data/stores")) {
-      Files.walkFileTree(
+      WorldFiles.walkFileTree(
           site.resolve("data/stores"),
           new SimpleFileVisitor<>() {
             @Override
@@ -278,7 +278,7 @@ public final class SiteFiles {
     if (path.indexOf('\\') >= 0) return LeftAlone.BACKSLASH;
     if (!named && path.split("/").length > MAX_KIT_NAMES) return LeftAlone.TOO_DEEP;
     // A name this Java cannot turn into text is not found again under the text.
-    return Files.isReadable(site.resolve(path)) ? null : LeftAlone.UNREADABLE;
+    return WorldFiles.isReadable(site.resolve(path)) ? null : LeftAlone.UNREADABLE;
   }
 
   /// Why the kit a checkpoint holds at `path` cannot be read or written there now, or null when it
@@ -291,7 +291,7 @@ public final class SiteFiles {
       boolean last = i == names.length - 1;
       BasicFileAttributes entry;
       try {
-        entry = Files.readAttributes(at, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+        entry = WorldFiles.readAttributes(at, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
       } catch (NoSuchFileException gone) {
         return null;
       } catch (AccessDeniedException denied) {
@@ -301,7 +301,7 @@ public final class SiteFiles {
       if (last && !entry.isRegularFile()) return LeftAlone.FOLDER_IN_PLACE;
       if (!last && !entry.isDirectory()) return LeftAlone.FILE_IN_PLACE;
     }
-    return Files.isReadable(at) ? null : LeftAlone.UNREADABLE;
+    return WorldFiles.isReadable(at) ? null : LeftAlone.UNREADABLE;
   }
 
   /// Whether a folder stands at `path`, or a file where one of its folders belongs, so that there
@@ -326,8 +326,8 @@ public final class SiteFiles {
   /// Links are followed, so ask only about a path that holds none.
   static Optional<String> spelling(Path root, String path) throws IOException {
     try {
-      var base = root.toRealPath();
-      return Optional.of(relative(base, inside(base, path).toRealPath()));
+      var base = WorldFiles.toRealPath(root);
+      return Optional.of(relative(base, WorldFiles.toRealPath(inside(base, path))));
     } catch (NoSuchFileException gone) {
       return Optional.empty();
     }
@@ -404,7 +404,7 @@ public final class SiteFiles {
       if (!attributes.isDirectory())
         throw new IOException("Not a checkpoint store directory: " + directory);
       if (enclosingStore(directories, directory) != null) continue;
-      Files.walkFileTree(
+      WorldFiles.walkFileTree(
           root,
           new SimpleFileVisitor<>() {
             @Override
@@ -444,7 +444,7 @@ public final class SiteFiles {
   /// The design files under `site`, sorted.
   static List<String> designFiles(Path site) throws IOException {
     var found = new TreeSet<String>();
-    Files.walkFileTree(
+    WorldFiles.walkFileTree(
         site,
         new SimpleFileVisitor<>() {
           @Override
@@ -489,20 +489,20 @@ public final class SiteFiles {
       throws IOException {
     var directory = SitePath.observe(site, relative);
     if (directory == null) return;
-    try (var children = Files.newDirectoryStream(site.resolve(relative))) {
+    try (var children = WorldFiles.newDirectoryStream(site.resolve(relative))) {
       for (var child : children) {
         var below = site.relativize(child);
         if (SitePath.caseVariant(below)) continue;
         var path = relative(site, child);
         var attrs =
-            Files.readAttributes(child, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+            WorldFiles.readAttributes(child, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
         if (attrs.isSymbolicLink() && (solveData(path) || solveDirectory(path)))
           throw new IOException("Symbolic link in checkpoint path: " + path);
         if (attrs.isDirectory()) collectData(site, below, found, kitLinks, folderLinks);
         else if (attrs.isRegularFile()) found.add(path);
         else if (attrs.isSymbolicLink()) {
           if (kitPath(path)) kitLinks.add(path);
-          if (Files.isDirectory(child)) folderLinks.add(path + "/");
+          if (WorldFiles.isDirectory(child)) folderLinks.add(path + "/");
         }
       }
     }

@@ -3,7 +3,6 @@ package org.assemblyengine.studio.contracts;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.DirectoryIteratorException;
-import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
@@ -43,15 +42,14 @@ public final class SitePath {
 
   /// A folder can become a nested world after the original inspection.
   public static void checkAssemblyDirectory(Path dir, Path display) throws IOException {
-    if (!Files.notExists(dir.resolve(".ae-world"), LinkOption.NOFOLLOW_LINKS))
+    if (!WorldFiles.notExists(dir.resolve(".ae-world"), LinkOption.NOFOLLOW_LINKS))
       throw new IOException("Competing world or assembly: " + display.resolve(".ae-world"));
   }
 
   /// A regular file can still be another name for a header or a private store entry.
   public static void requireSingleLink(Path file, Path display) throws IOException {
     try {
-      if (!Integer.valueOf(1)
-          .equals(Files.getAttribute(file, "unix:nlink", LinkOption.NOFOLLOW_LINKS)))
+      if (!Integer.valueOf(1).equals(WorldFiles.linkCount(file)))
         throw new IOException("Linked world path: " + display);
     } catch (UnsupportedOperationException | IllegalArgumentException unsupported) {
       throw new IOException("Cannot check links for world document: " + display, unsupported);
@@ -144,6 +142,8 @@ public final class SitePath {
       throws IOException {
     try {
       return observe(root, relative);
+    } catch (WorldFolder.Swapped swapped) {
+      throw swapped;
     } catch (IOException | DirectoryIteratorException failure) {
       throw new ReadFailure(relative, true, failure);
     }
@@ -152,6 +152,8 @@ public final class SitePath {
   private static void verifyDirectory(Observation observation, Path relative) throws IOException {
     try {
       observation.verify();
+    } catch (WorldFolder.Swapped swapped) {
+      throw swapped;
     } catch (IOException | DirectoryIteratorException failure) {
       throw new ReadFailure(relative, true, failure);
     }
@@ -159,13 +161,15 @@ public final class SitePath {
 
   private static void checkSpelling(Path root, Path parent, String expected) throws IOException {
     Path wrong = null;
-    try (var entries = Files.newDirectoryStream(parent)) {
+    try (var entries = WorldFiles.newDirectoryStream(parent)) {
       for (var entry : entries) {
         if (variant(entry.getFileName().toString(), expected)) {
           wrong = entry.getFileName();
           break;
         }
       }
+    } catch (WorldFolder.Swapped swapped) {
+      throw swapped;
     } catch (IOException | DirectoryIteratorException failure) {
       throw new ReadFailure(root.relativize(parent), true, failure);
     }
@@ -232,6 +236,9 @@ public final class SitePath {
       if (listed) throw unsafe(relative);
       return null;
     }
+    // A held action names the folder that was swapped, so that the person can put it back.
+    if (directory && seen.isSymbolicLink() && WorldFolder.holding(root))
+      throw WorldFolder.swapped(root.relativize(entry));
     if (seen.isSymbolicLink() || (directory && !seen.isDirectory())) throw unsafe(relative);
     if (checkDirectories && seen.isDirectory()) readableDirectory(root, entry);
     return seen;
@@ -249,15 +256,17 @@ public final class SitePath {
   }
 
   private static void readableDirectory(Path root, Path directory) throws IOException {
-    if (!Files.isReadable(directory) || !Files.isExecutable(directory))
+    if (!WorldFiles.isReadable(directory) || !WorldFiles.isExecutable(directory))
       throw new ReadFailure(root.relativize(directory), true, null);
   }
 
   private static boolean containsExact(Path root, Path parent, String name, boolean checked)
       throws IOException {
-    try (var entries = Files.newDirectoryStream(parent)) {
+    try (var entries = WorldFiles.newDirectoryStream(parent)) {
       for (var entry : entries) if (entry.getFileName().toString().equals(name)) return true;
       return false;
+    } catch (WorldFolder.Swapped swapped) {
+      throw swapped;
     } catch (IOException | DirectoryIteratorException failure) {
       if (checked) throw new ReadFailure(root.relativize(parent), true, failure);
       throw failure;
@@ -267,9 +276,11 @@ public final class SitePath {
   private static @Nullable BasicFileAttributes attributes(
       Path root, Path path, boolean folder, boolean checked) throws IOException {
     try {
-      return Files.readAttributes(path, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+      return WorldFiles.readAttributes(path, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
     } catch (NoSuchFileException missing) {
       return null;
+    } catch (WorldFolder.Swapped swapped) {
+      throw swapped;
     } catch (IOException failure) {
       if (checked) throw new ReadFailure(root.relativize(path), folder, failure);
       throw failure;
@@ -327,7 +338,8 @@ public final class SitePath {
     public <T extends @Nullable Object> T read(Reader<T> reader) throws IOException {
       if (!attributes().isRegularFile()) throw unsafe(relative);
       verify();
-      try (var input = Files.newInputStream(root.resolve(relative), LinkOption.NOFOLLOW_LINKS)) {
+      try (var input =
+          WorldFiles.newInputStream(root.resolve(relative), LinkOption.NOFOLLOW_LINKS)) {
         var result = reader.read(input);
         verify();
         return result;

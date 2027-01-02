@@ -3,7 +3,6 @@ package org.assemblyengine.studio.proposal;
 import java.io.IOException;
 import java.net.URI;
 import java.nio.file.FileSystemNotFoundException;
-import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -15,6 +14,7 @@ import java.util.regex.Pattern;
 import org.assemblyengine.studio.artifacts.WorldFormat;
 import org.assemblyengine.studio.cli.Invocation;
 import org.assemblyengine.studio.contracts.SitePath;
+import org.assemblyengine.studio.contracts.WorldFiles;
 import org.assemblyengine.studio.serve.GuardedReview;
 import org.assemblyengine.studio.serve.JobClient;
 import org.assemblyengine.studio.serve.WorkspaceEdit;
@@ -219,8 +219,8 @@ public record SolverOffer(
 
     SolverOffer bind(Path site) throws IOException {
       require(
-          Files.isRegularFile(site.resolve("site.ae"), LinkOption.NOFOLLOW_LINKS)
-              || Files.notExists(site.resolve(".ae-world"), LinkOption.NOFOLLOW_LINKS),
+          WorldFiles.isRegularFile(site.resolve("site.ae"), LinkOption.NOFOLLOW_LINKS)
+              || WorldFiles.notExists(site.resolve(".ae-world"), LinkOption.NOFOLLOW_LINKS),
           "Studio needs the open assembly to review a world solve.");
       return bound(JobPaths.at(site, job, null), this);
     }
