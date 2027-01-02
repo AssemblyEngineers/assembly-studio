@@ -641,9 +641,10 @@ class WorkspaceStateRestorationLiveTest {
   }
 
   /// Solve keeps targeting the element the builder last selected, as a run configuration persists.
-  /// With nothing ever selected in the window it has nothing to solve; once grade was selected, the
-  /// caret on a comment line leaves the run widget reading Solve grade, and pressing it selects
-  /// grade in the Inspector and the preview, leaves the caret where it is and solves grade.
+  /// With nothing ever selected in the window it offers grade, the one element that needs a solve;
+  /// once grade was selected, the caret on a comment line leaves the run widget reading Solve
+  /// grade, and pressing it selects grade in the Inspector and the preview, leaves the caret where
+  /// it is and solves grade.
   @ParameterizedTest
   @EnumSource(Theme.class)
   void solveKeepsTargetingTheElementLastSelected(Theme theme) throws Exception {
@@ -657,13 +658,14 @@ class WorkspaceStateRestorationLiveTest {
           () ->
               edt(() ->
                   solve.isVisible()
-                      && "Select an element to solve it.".equals(solve.getToolTipText())),
-          () -> "Solve did not wait for a first element: " + edt(solve::getToolTipText));
+                      && solve.isEnabled()
+                      && "solve.for-plan".equals(solve.getClientProperty("studio.actionId"))),
+          () -> "Solve did not offer the needed element: " + edt(solve::getToolTipText));
       SwingUtilities.invokeAndWait(() -> {
         for (int pass = 0; pass < 4; pass++) layout(view);
         assertNull(view.selectedElementForTest());
-        assertEquals("Solve", solve.getText());
-        assertFalse(solve.isEnabled());
+        assertEquals("Solve bay.grade", solve.getText());
+        assertEquals("Selects bay.grade and solves it.", solve.getToolTipText());
       });
       ReviewScreenshotTest.shoot("solve-no-element-selected", theme, view, WINDOW);
 
@@ -686,7 +688,7 @@ class WorkspaceStateRestorationLiveTest {
                       && text(view.elementInspector()).contains("No element selected")),
           () -> "The Inspector did not empty: " + edt(() -> text(view.elementInspector())));
       SwingTestSignals.awaitState(
-          () -> "solve.last-element".equals(solve.getClientProperty("studio.actionId")),
+          () -> "solve.for-plan".equals(solve.getClientProperty("studio.actionId")),
           "Solve to target the last selected element");
       int caret = edt(source::getCaretPosition);
       SwingUtilities.invokeAndWait(() -> {
@@ -694,7 +696,7 @@ class WorkspaceStateRestorationLiveTest {
         assertNull(view.selectedElementForTest());
         assertEquals("Solve bay.grade", solve.getText());
         assertTrue(solve.isEnabled());
-        assertEquals("solve.last-element", solve.getClientProperty("studio.actionId"));
+        assertEquals("solve.for-plan", solve.getClientProperty("studio.actionId"));
         assertEquals("Selects bay.grade and solves it.", solve.getToolTipText());
         assertEquals(
             "Solve bay.grade. Selects bay.grade and solves it.",
