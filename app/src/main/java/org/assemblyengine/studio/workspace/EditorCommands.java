@@ -143,6 +143,7 @@ record EditorCommands(
     if (lsp.state() == LanguageServer.State.UNAVAILABLE) return "The engine is starting.";
     var busy = editor.busyReason();
     if (busy != null) return busy;
+    if (id.equals("edit.complete")) return editor.currentReadOnlyReason();
     if (id.equals("edit.format-document") && !editor.canFormatDocument()) return editableReason();
     return null;
   }

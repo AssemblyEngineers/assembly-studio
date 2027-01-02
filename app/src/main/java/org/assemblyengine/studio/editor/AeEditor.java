@@ -4,6 +4,10 @@ import com.formdev.flatlaf.FlatClientProperties;
 import java.awt.Font;
 import java.awt.Insets;
 import java.awt.Point;
+import java.awt.event.FocusAdapter;
+import java.awt.event.FocusEvent;
+import java.awt.event.KeyAdapter;
+import java.awt.event.KeyEvent;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
@@ -161,18 +165,12 @@ public final class AeEditor {
 
   private void installDesignTools() {
     installCompletion();
-    // The popup only measures its anchor on opening. Reopen without completing a single choice.
+    // The popup only measures its anchor on opening.
     area.onGapChanged(() -> {
       var completion = completion();
       if (completion.isPopupVisible()) {
         completion.hideChildWindows();
-        boolean insert = completion.getAutoCompleteSingleChoices();
-        completion.setAutoCompleteSingleChoices(false);
-        try {
-          completion.doCompletion();
-        } finally {
-          completion.setAutoCompleteSingleChoices(insert);
-        }
+        completion.doCompletion();
       }
     });
   }
@@ -449,6 +447,7 @@ public final class AeEditor {
     completionProvider = provider;
     this.completion = completion;
     completion.setDescWindowVisibility(DescWindowVisibility.ALWAYS);
+    completion.setAutoCompleteSingleChoices(false);
     completion.setAutoActivationEnabled(true);
     completion.setAutoActivationDelay(COMPLETION_DELAY_MILLIS);
     completion.setListCellRenderer(new AeCompletionProvider.Renderer());
@@ -475,8 +474,36 @@ public final class AeEditor {
             });
   }
 
-  public void setAutomaticCompletion(boolean enabled) {
-    completion().setAutoActivationEnabled(enabled);
+  /// Live editors use the workspace's asynchronous requests. The demo keeps its local provider.
+  public void useLiveCompletion(Runnable typed, Runnable dismissed) {
+    completion().setAutoActivationEnabled(false);
+    Objects.requireNonNull(completionProvider).useAsyncReplies();
+    area.onWordTyped(typed);
+    area.addKeyListener(
+        new KeyAdapter() {
+          @Override
+          public void keyPressed(KeyEvent event) {
+            // Escape can arrive before there is a popup for the library to dismiss.
+            if (event.getKeyCode() == KeyEvent.VK_ESCAPE) dismissed.run();
+          }
+        });
+    area.addFocusListener(
+        new FocusAdapter() {
+          @Override
+          public void focusLost(FocusEvent event) {
+            dismissed.run();
+          }
+        });
+    area.addPropertyChangeListener("editable", event -> dismissed.run());
+    completion()
+        .addAutoCompletionListener(event -> {
+          if (event.getEventType() == AutoCompletionEvent.Type.POPUP_HIDDEN) dismissed.run();
+        });
+  }
+
+  public void dismissCompletions() {
+    Objects.requireNonNull(completionProvider).invalidate();
+    completion().hideChildWindows();
   }
 
   @Nullable AeCompletionProvider completionProviderForTest() {

@@ -11,6 +11,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.awt.Point;
 import java.awt.event.ActionEvent;
+import java.awt.event.KeyEvent;
 import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.Proxy;
 import java.nio.file.Files;
@@ -30,6 +31,7 @@ import javax.swing.JComponent;
 import javax.swing.JMenuItem;
 import javax.swing.JPopupMenu;
 import javax.swing.SwingUtilities;
+import javax.swing.Timer;
 import org.assemblyengine.studio.actions.ActionContext;
 import org.assemblyengine.studio.actions.Actions;
 import org.assemblyengine.studio.artifacts.WorldFormat;
@@ -57,7 +59,153 @@ class EditorLanguageServerTest {
   private static final String ORIGINAL = "before\n";
   private static final String TYPED = "xybefore\n";
   private static final String FORMATTING = "textDocument/formatting";
+  private static final String COMPLETION = "textDocument/completion";
   @TempDir Path temporary;
+
+  @Test
+  void typingCoalescesAtTheLiveCaretAndManualCompletionWins() throws Exception {
+    var root = temporary.toRealPath();
+    int lines = 2_048;
+    var initial = ("# " + "word ".repeat(24) + "\n").repeat(lines);
+    Files.writeString(root.resolve(SITE), initial);
+    var server = new ManualLanguageReplies();
+    var editor =
+        StandaloneEditorFixture.open(root, SITE, new SessionOperations(), server.service());
+    var shown = new ArrayList<LanguageServer.Completions>();
+    try {
+      var source = editor.source();
+      var panel = editor.panel();
+      SwingUtilities.invokeAndWait(() -> {
+        EditorTestHooks.completionDisplay(panel, (owner, result) -> shown.add(result));
+        source.setCaretPosition(initial.length());
+        type(source, "al");
+        assertTrue(server.pending.isEmpty());
+      });
+      var automatic = server.awaitCompletion();
+      assertEquals(position(lines, 2), automatic.params().get("position"));
+      assertEquals(
+          Map.of("uri", root.resolve(SITE).toUri().toString()),
+          automatic.params().get("textDocument"));
+      assertTrue(server.saw("changeDocument", SITE, initial + "al"));
+      var choice =
+          Map.of("label", "Alpha", "insertText", "alpha", "data", Map.of("required", true));
+      SwingUtilities.invokeAndWait(() -> {
+        assertTrue(server.pending.isEmpty());
+        automatic.reply().complete(Map.of("items", List.of(choice)));
+        panel.complete();
+      });
+      var manual = server.awaitCompletion();
+      assertEquals(automatic.params(), manual.params());
+      manual.reply().complete(List.of(choice));
+      SwingUtilities.invokeAndWait(() -> {
+        assertEquals(1, shown.size());
+        var item = shown.getFirst().items().getFirst();
+        assertEquals("Alpha", item.label());
+        assertTrue(item.required());
+        assertEquals(initial + "al", source.getText());
+        type(source, "p");
+      });
+      var next = server.awaitCompletion();
+      assertEquals(position(lines, 3), next.params().get("position"));
+      next.reply().complete(List.of(choice));
+      SwingUtilities.invokeAndWait(() -> {
+        assertEquals(2, shown.size());
+        assertEquals("alpha", shown.getLast().items().getFirst().insert());
+        assertEquals(initial + "alp", source.getText());
+        type(source, "x");
+      });
+      server.awaitCompletion().reply().complete(List.of());
+      SwingUtilities.invokeAndWait(() -> assertEquals(2, shown.size()));
+    } finally {
+      editor.close();
+    }
+  }
+
+  @Test
+  void completionDiscardsRepliesAfterDismissalEditsAndConnectionChanges() throws Exception {
+    var root = temporary.toRealPath();
+    Files.writeString(root.resolve(SITE), ORIGINAL);
+    var server = new ManualLanguageReplies();
+    var editor =
+        StandaloneEditorFixture.open(root, SITE, new SessionOperations(), server.service());
+    var shown = new ArrayList<LanguageServer.Completions>();
+    try {
+      var source = editor.source();
+      var panel = editor.panel();
+      SwingUtilities.invokeAndWait(() -> {
+        EditorTestHooks.completionDisplay(panel, (owner, result) -> shown.add(result));
+        type(source, "a");
+      });
+      var dismissed = server.awaitCompletion();
+      var reply = List.of(Map.of("label", "alpha"));
+      SwingUtilities.invokeAndWait(() -> {
+        dismissed.reply().complete(reply);
+        escape(source);
+        type(source, "b");
+      });
+      var edited = server.awaitCompletion();
+      SwingUtilities.invokeAndWait(() -> {
+        source.setText("ab");
+        assertTrue(edited.reply().isCancelled());
+        source.setCaretPosition(2);
+        type(source, "c");
+      });
+      var disconnected = server.awaitCompletion();
+      SwingUtilities.invokeAndWait(() -> {
+        server.restartConnection();
+        disconnected.reply().complete(reply);
+        panel.complete();
+        source.select(0, 1);
+        source.setCaretPosition(3);
+        server.reply(COMPLETION, reply);
+      });
+      SwingUtilities.invokeAndWait(() -> assertTrue(shown.isEmpty()));
+    } finally {
+      editor.close();
+    }
+  }
+
+  @Test
+  void loadsLocksAndEscapeDuringThePauseDoNotStartCompletion() throws Exception {
+    var root = temporary.toRealPath();
+    Files.writeString(root.resolve(SITE), ORIGINAL);
+    var server = new ManualLanguageReplies();
+    var editor =
+        StandaloneEditorFixture.open(root, SITE, new SessionOperations(), server.service());
+    try {
+      var source = editor.source();
+      var elapsed = new CompletableFuture<Void>();
+      SwingUtilities.invokeAndWait(() -> {
+        type(source, "a");
+        escape(source);
+        source.setText("word");
+        source.setCaretPosition(4);
+        source.setEditable(false);
+        editor.panel().complete();
+        var timer = new Timer(500, event -> elapsed.complete(null));
+        timer.setRepeats(false);
+        timer.start();
+      });
+      elapsed.get(5, TimeUnit.SECONDS);
+      SwingUtilities.invokeAndWait(() -> assertTrue(server.pending.isEmpty()));
+    } finally {
+      editor.close();
+    }
+  }
+
+  private static void type(RSyntaxTextArea source, String text) {
+    for (char key : text.toCharArray()) {
+      var event = new KeyEvent(source, KeyEvent.KEY_TYPED, 0, 0, KeyEvent.VK_UNDEFINED, key);
+      assertTrue(SwingUtilities.processKeyBindings(event));
+    }
+  }
+
+  private static void escape(RSyntaxTextArea source) {
+    var event =
+        new KeyEvent(
+            source, KeyEvent.KEY_PRESSED, 0, 0, KeyEvent.VK_ESCAPE, KeyEvent.CHAR_UNDEFINED);
+    for (var listener : source.getKeyListeners()) listener.keyPressed(event);
+  }
 
   @Test
   void syncAndGuardFormatting() throws Exception {
@@ -719,6 +867,13 @@ class EditorLanguageServerTest {
     Request takeRequest() {
       var request = pending.pollFirst();
       assertNotNull(request, "expected an editor request to the language server");
+      return request;
+    }
+
+    Request awaitCompletion() throws Exception {
+      SwingTestSignals.awaitState(() -> !pending.isEmpty(), "a completion request");
+      var request = onEdt(this::takeRequest);
+      assertEquals(COMPLETION, request.method());
       return request;
     }
 

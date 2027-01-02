@@ -11,6 +11,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.function.Consumer;
 import javax.swing.JMenuItem;
 import javax.swing.SwingUtilities;
+import javax.swing.Timer;
 import javax.swing.text.Document;
 import org.assemblyengine.studio.actions.Actions;
 import org.assemblyengine.studio.contracts.NewerWorld;
@@ -39,10 +40,16 @@ final class EditorLanguageActions {
 
   record Source(
       AeEditor editor,
+      String text,
       long editRevision,
       long caretRevision,
       long navigation,
-      boolean acceptsQuery) {
+      boolean acceptsQuery,
+      boolean editable) {
+    boolean canComplete() {
+      return editable && editor.area().isEnabled();
+    }
+
     boolean sameBuffer(@Nullable Source other) {
       return other != null
           && editor == other.editor
@@ -100,6 +107,8 @@ final class EditorLanguageActions {
   private final boolean demo;
   private final LanguageServer server;
   private final View view;
+  private final Timer typingPause = new Timer(250, event -> completeAfterPause());
+  private @Nullable Request completion;
   private @Nullable Request command;
   private @Nullable Request pointer;
   private @Nullable Menu menu;
@@ -109,10 +118,16 @@ final class EditorLanguageActions {
     this.demo = demo;
     this.server = server;
     this.view = view;
+    typingPause.setRepeats(false);
   }
 
   /// A source change invalidates replies already queued on the EDT as well as requests in flight.
   void sourceChanged() {
+    var previous = completion;
+    if (previous != null) {
+      dismissCompletion(previous.editor());
+      previous.editor().dismissCompletions();
+    }
     cancelCommandAndPointer();
     if (menu != null) menu.cancel();
   }
@@ -151,7 +166,6 @@ final class EditorLanguageActions {
       Source source,
       Document document,
       Path file,
-      String text,
       int caret,
       long connection,
       Map<String, Integer> versions) {}
@@ -162,9 +176,15 @@ final class EditorLanguageActions {
     private final Origin origin;
     private final Map<String, Integer> position;
     private final List<CompletableFuture<Object>> pending = new ArrayList<>();
+    private final boolean automatic;
     private boolean cancelled;
 
     private Request(Source source, int offset) {
+      this(source, offset, false);
+    }
+
+    private Request(Source source, int offset, boolean automatic) {
+      this.automatic = automatic;
       var editor = source.editor();
       var area = editor.area();
       var document = area.getDocument();
@@ -173,7 +193,6 @@ final class EditorLanguageActions {
               source,
               document,
               editor.file(),
-              area.getText(),
               area.getCaretPosition(),
               server.connectionGeneration(),
               Map.copyOf(server.fileVersions()));
@@ -188,12 +207,15 @@ final class EditorLanguageActions {
     }
 
     String text() {
-      return origin.text();
+      return origin.source().text();
     }
 
     boolean current() {
       var source = querySource();
-      return source != null && origin.source().navigation() == source.navigation() && at(source);
+      return source != null
+          && (completion != this || source.canComplete())
+          && origin.source().navigation() == source.navigation()
+          && at(source);
     }
 
     private boolean at(@Nullable Source source) {
@@ -220,7 +242,7 @@ final class EditorLanguageActions {
       return area.getDocument() == origin.document()
           && editor().file().equals(origin.file())
           && area.getCaretPosition() == origin.caret()
-          && area.getText().equals(origin.text())
+          && area.getText().equals(text())
           && server.connectionGeneration() == origin.connection();
     }
 
@@ -278,6 +300,7 @@ final class EditorLanguageActions {
             if (!current()) return;
             Runnable retry = () -> request(actionId, method, arguments, positional, result);
             if (failure != null) {
+              if (automatic) return;
               reportRequestProblem(
                   actionId, "The engine couldn’t complete this request.", failure, retry);
               return;
@@ -285,7 +308,7 @@ final class EditorLanguageActions {
             try {
               result.accept(value);
             } catch (RuntimeException invalid) {
-              if (current())
+              if (!automatic && current())
                 reportRequestProblem(
                     actionId, "Studio couldn’t read the engine’s reply.", invalid, retry);
             }
@@ -307,7 +330,31 @@ final class EditorLanguageActions {
             said.again() ? retry : null));
   }
 
+  void wordTyped(AeEditor editor) {
+    var source = querySource();
+    if (demo || source == null || source.editor() != editor || !source.canComplete()) return;
+    if (editor.area().getSelectionStart() != editor.area().getSelectionEnd()) return;
+    sourceChanged();
+    completion = new Request(source, editor.area().getCaretPosition(), true);
+    typingPause.restart();
+  }
+
+  private void completeAfterPause() {
+    var request = completion;
+    if (request != null && request.automatic) requestCompletions(request);
+  }
+
+  void dismissCompletion(AeEditor editor) {
+    var request = completion;
+    if (request == null || request.editor() != editor) return;
+    typingPause.stop();
+    request.cancel();
+    completion = null;
+  }
+
   void complete() {
+    var source = querySource();
+    if (source == null || !source.canComplete()) return;
     var request = begin();
     if (request == null) return;
     if (demo) {
@@ -316,27 +363,21 @@ final class EditorLanguageActions {
       if (request.current()) view.showCompletions(request.editor(), reply);
       return;
     }
+    completion = request;
+    requestCompletions(request);
+  }
+
+  private void requestCompletions(Request request) {
     request.request(
         "edit.complete",
         "textDocument/completion",
         Map.of(),
         true,
-        reply -> view.showCompletions(request.editor(), completions(reply)));
-  }
-
-  private static LanguageServer.Completions completions(Object reply) {
-    Object items = reply instanceof Map<?, ?> map ? map.get("items") : reply;
-    var completions = new ArrayList<LanguageServer.Completion>();
-    if (items instanceof List<?> list)
-      for (var item : list) {
-        if (!(item instanceof Map<?, ?> map) || !(map.get("label") instanceof String label))
-          continue;
-        String insert = map.get("insertText") instanceof String text ? text : label;
-        String detail = map.get("detail") instanceof String text ? text : "";
-        String doc = map.get("documentation") instanceof String text ? text : "";
-        completions.add(new LanguageServer.Completion(insert, detail, doc, "Engine"));
-      }
-    return new LanguageServer.Completions(completions, null);
+        reply -> {
+          var result = CompletionResponse.decode(reply);
+          if (!request.automatic || !result.items().isEmpty())
+            view.showCompletions(request.editor(), result);
+        });
   }
 
   /// Pointer documentation has its own lifetime so incidental mouse movement does not replace a

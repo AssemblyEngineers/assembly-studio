@@ -26,6 +26,7 @@ final class AeCompletionProvider extends DefaultCompletionProvider {
   private final LanguageServer lsp;
   private final Path file;
   private LanguageServer.@Nullable Completions supplied;
+  private boolean asynchronous;
 
   AeCompletionProvider(LanguageServer lsp, Path file) {
     this.lsp = lsp;
@@ -35,6 +36,8 @@ final class AeCompletionProvider extends DefaultCompletionProvider {
 
   @Override
   protected List<Completion> getCompletionsImpl(JTextComponent comp) {
+    // The popup re-queries its provider on caret movement and when it is repositioned.
+    if (asynchronous && supplied == null) return List.of();
     var entered = getAlreadyEnteredText(comp);
     var result =
         supplied != null ? supplied : lsp.complete(file, comp.getText(), comp.getCaretPosition());
@@ -58,6 +61,11 @@ final class AeCompletionProvider extends DefaultCompletionProvider {
 
   void invalidate() {
     supplied = null;
+  }
+
+  void useAsyncReplies() {
+    asynchronous = true;
+    invalidate();
   }
 
   void supplied(LanguageServer.Completions result) {

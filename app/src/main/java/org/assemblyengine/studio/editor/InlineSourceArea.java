@@ -94,7 +94,30 @@ class InlineSourceArea extends OffscreenTextArea {
   private Runnable layoutChanged = () -> {};
   private @Nullable BiFunction<Integer, Point, JPopupMenu> contextMenu;
   private boolean locked;
+  private Runnable wordTyped = () -> {};
   private BiPredicate<Boolean, Runnable> deferredHistory = (redo, step) -> false;
+
+  void onWordTyped(Runnable listener) {
+    wordTyped = listener;
+  }
+
+  // Only the typing binding runs here, after Swing has updated the document and caret. A load,
+  // paste, undo or completion insertion can produce the same document events as a keystroke.
+  @Override
+  protected boolean processKeyBinding(
+      KeyStroke stroke, KeyEvent event, int condition, boolean pressed) {
+    char key = event.getKeyChar();
+    boolean typing =
+        event.getID() == KeyEvent.KEY_TYPED
+            && (Character.isLetterOrDigit(key) || key == '_')
+            && isEditable()
+            && isEnabled();
+    int before = getCaretPosition();
+    boolean replacedSelection = getSelectionStart() != getSelectionEnd();
+    boolean handled = super.processKeyBinding(stroke, event, condition, pressed);
+    if (handled && typing && (replacedSelection || getCaretPosition() != before)) wordTyped.run();
+    return handled;
+  }
 
   /// Keeps the text from ever being typed into, whatever later makes editors editable again.
   void lockReadOnly() {

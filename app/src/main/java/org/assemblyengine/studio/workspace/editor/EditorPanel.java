@@ -858,10 +858,12 @@ public final class EditorPanel extends ToolWindow
       if (gate.closing() || tab == null || !tab.editor.isDesignFile()) return null;
       return new EditorLanguageActions.Source(
           tab.editor,
+          tab.buffer.text(),
           tab.buffer.editRevision(),
           tab.buffer.caretRevision(),
           navigation.generation(),
-          !navigation.opening() && !fileOperationBlocked());
+          !navigation.opening() && !fileOperationBlocked(),
+          canEdit(tab));
     }
 
     @Override
@@ -2608,10 +2610,10 @@ public final class EditorPanel extends ToolWindow
       if (tab.editor.isDesignFile()) StudioDiagnostics.interaction(Interaction.DESIGN_TYPING);
       designHistory.invalidateRedo(List.of(tab.editor.file()));
     });
-    if (tab.editor.isDesignFile()) {
-      lsp.openDocument(file, loaded.text());
-      tab.editor.setAutomaticCompletion(site.isDemo());
-    }
+    if (tab.editor.isDesignFile()) lsp.openDocument(file, loaded.text());
+    if (!site.isDemo() && (taken || follows))
+      tab.editor.useLiveCompletion(
+          () -> language.wordTyped(tab.editor), () -> language.dismissCompletion(tab.editor));
     installActionBindings(tab.editor);
     observeLocationTab(tab);
     return tab;
