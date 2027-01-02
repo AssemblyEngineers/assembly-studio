@@ -83,11 +83,29 @@ class DialogInFrontWindowTest {
         return sheet;
       }
     },
+    SHEET_BEFORE_A_VISIT_TO_ANOTHER_APP {
+      @Override
+      Window open(App app) throws Exception {
+        var sheet = SHEET.open(app);
+        app.visitAnotherApp(sheet);
+        return sheet;
+      }
+    },
+    SHEET_DRAGGED_BEFORE_A_VISIT_TO_ANOTHER_APP {
+      @Override
+      Window open(App app) throws Exception {
+        var sheet = SHEET_THE_PERSON_DRAGGED.open(app);
+        app.visitAnotherApp(sheet);
+        return sheet;
+      }
+    },
     SHEET_DRAGGED_BEFORE_ITS_WINDOW_WAS_MINIMIZED {
       @Override
       Window open(App app) throws Exception {
         var sheet = SHEET_THE_PERSON_DRAGGED.open(app);
         app.minimizeAndRestore();
+        var put = app.moveOwner(sheet);
+        if (!sheet.getLocation().equals(put)) throw new AssertionError("moved with its window");
         return sheet;
       }
     },
@@ -221,6 +239,25 @@ class DialogInFrontWindowTest {
           return found;
       }
       return null;
+    }
+
+    /// Leaves another app active, so the next click on a window of this app brings the app back.
+    private void visitAnotherApp(Window sheet) throws Exception {
+      new ProcessBuilder("/usr/bin/open", "-a", "Finder").start().waitFor();
+      await(() -> !sheet.isFocused() && !owner.isFocused(), "another app to take focus");
+      robot.delay(500);
+    }
+
+    /// Moves the window under `sheet` and returns where the sheet was before.
+    private Point moveOwner(Window sheet) throws Exception {
+      var put = new Point[1];
+      SwingUtilities.invokeAndWait(() -> {
+        put[0] = sheet.getLocation();
+        owner.setLocation(owner.getX() + 30, owner.getY() + 10);
+      });
+      // macOS moves the windows later, and Java hears of it later still.
+      robot.delay(500);
+      return put[0];
     }
 
     private void minimizeAndRestore() throws Exception {
