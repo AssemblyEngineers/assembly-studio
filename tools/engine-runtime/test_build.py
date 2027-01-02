@@ -28,7 +28,7 @@ class LauncherTest(unittest.TestCase):
         build._write_launcher(self.launcher, self.names)
 
     def launch(self, argv, override):
-        env = {"PATH": "/usr/bin:/bin"}
+        env = {"PATH": "/usr/bin:/bin", "AE_LOG": "off"}
         if override is not None:
             env["AE_PLAN_MAX_HEAP"] = override
         return subprocess.run([self.launcher, *argv], env=env, capture_output=True, timeout=5)

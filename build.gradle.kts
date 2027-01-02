@@ -19,6 +19,11 @@ dependencies {
     testRuntimeOnly(libs.junit.launcher)
 }
 
+// Test workers and their child processes must never write to a shared Engine log.
+allprojects {
+    tasks.withType<Test>().configureEach { environment("AE_LOG", "off") }
+}
+
 // A window run may be interrupted while the daemon owns its worker. Only that run's JVMs
 // carry the marker, so the runner can stop them without touching the daemon or another build.
 providers.gradleProperty("studioWindowRun").orNull?.let { run ->
@@ -155,6 +160,7 @@ fun captureTask(name: String, folder: String, about: String) = tasks.register<Ja
         providers.gradleProperty(option).orNull?.let { systemProperty("studio.capture.$property", it) }
     // An engine on the caller's PATH would give the local sites a different state on each machine.
     environment("PATH", "/usr/bin:/bin")
+    environment("AE_LOG", "off")
     doFirst { captureHome.get().asFile.run { deleteRecursively(); mkdirs() } }
     outputs.upToDateWhen { false }
 }
@@ -188,6 +194,7 @@ tasks.register<JavaExec>("walkthrough") {
     providers.gradleProperty("walk").orNull?.let { systemProperty("studio.walk.only", it) }
     environment("HOME", home.absolutePath)
     environment("PATH", "/usr/bin:/bin")
+    environment("AE_LOG", "off")
     doFirst { home.run { deleteRecursively(); resolve("tmp").mkdirs() } }
     outputs.upToDateWhen { false }
 }

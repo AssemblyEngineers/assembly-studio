@@ -32,6 +32,7 @@ public final class ServeProcessTree {
         launcher,
         """
         #!/bin/sh
+        export AE_LOG=off
         if [ "$1" = serve ]; then echo "$$" >> %s || exit 1; fi
         exec %s "$@"
         """

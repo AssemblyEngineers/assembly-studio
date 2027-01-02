@@ -112,7 +112,7 @@ class InstallTest(unittest.TestCase):
         expected = self.temp / "expected-ae"
         build._write_launcher(expected, ["cli.jar", "engine.jar", "picocli.jar"])
         self.assertEqual((target / "ae").read_text(), expected.read_text())
-        out = subprocess.run([target / "ae", "--help"], env={"PATH": "/usr/bin:/bin"},
+        out = subprocess.run([target / "ae", "--help"], env={"PATH": "/usr/bin:/bin", "AE_LOG": "off"},
                              capture_output=True, text=True, check=True).stdout.split("\n")
         lib = target / "lib"
         self.assertEqual(out[:4], ["-p", f"{lib}/cli.jar:{lib}/engine.jar:{lib}/picocli.jar",
@@ -457,7 +457,7 @@ class RealInstallTest(unittest.TestCase):
             self.assertTrue((target / build.PHYSICS_PACK).is_file())
             result = subprocess.run(
                 [target / "ae", "--help"],
-                env={"PATH": "/usr/bin:/bin", "LANG": "C", "LC_ALL": "C", "TZ": "UTC"},
+                env={"PATH": "/usr/bin:/bin", "LANG": "C", "LC_ALL": "C", "TZ": "UTC", "AE_LOG": "off"},
                 capture_output=True, text=True, timeout=120)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertIn("Usage", result.stdout)

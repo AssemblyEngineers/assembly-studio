@@ -30,6 +30,7 @@ public final class CaptureHeldEngine {
         script,
         """
         #!/bin/sh
+        export AE_LOG=off
         if [ "$1" != serve ]; then exec '%1$s' "$@"; fi
         exec '%2$s' -cp '%3$s' %4$s '%1$s' "$@"
         """
