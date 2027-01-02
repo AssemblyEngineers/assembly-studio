@@ -2,6 +2,7 @@ package org.assemblyengine.studio.workspace.preview;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.file.Path;
@@ -182,6 +183,28 @@ class SceneMarksTest {
       marks.buildChecked(check(true, Phase.VERIFYING));
       marks.worldDrawn(BUILT);
       assertTrue(scene.plan().isVisible());
+    });
+  }
+
+  @Test
+  void closingTakesTheOpenComparisonAndNoOtherOffTheView() throws Exception {
+    withPlanShown((marks, scene) -> {
+      var putAway = new ArrayList<String>();
+      marks.onPutAway(putAway::add);
+
+      marks.closeComparison();
+      assertFalse(scene.plan().isVisible());
+      assertTrue(marks.planRemembered(), "the view to remember keeps the layer on");
+      assertEquals(List.of(PLAN), putAway);
+      marks.showPlan(SITE, OTHER, null);
+      assertTrue(scene.plan().isVisible(), "the next plan opened is drawn");
+      assertEquals(Arrays.asList(PLAN, null), putAway);
+
+      marks.togglePlan();
+      assertNotNull(marks.closeComparisonUnavailable());
+      marks.closeComparison();
+      marks.showPlan(SITE, PLAN, null);
+      assertFalse(scene.plan().isVisible(), "a layer a person switched off stays off");
     });
   }
 

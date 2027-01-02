@@ -338,9 +338,22 @@ public final class SceneMarks {
     var open = planLoad;
     if (!plan.isVisible() || open == null || !open.id.equals(built.plan())) return;
     left = built;
+    closeComparison();
+  }
+
+  /// Takes the comparison of the plan the view holds off it, and no other: the next plan opened is
+  /// drawn, and this one can be shown again.
+  public void closeComparison() {
+    var open = planLoad;
+    if (!plan.isVisible() || open == null) return;
     plan.setVisible(false);
-    putAway(built.plan());
+    putAway(open.id);
     note();
+  }
+
+  /// Why there is no comparison to close, or null.
+  public @Nullable String closeComparisonUnavailable() {
+    return plan.isVisible() && planLoad != null ? null : "No comparison is open.";
   }
 
   private void putAway(@Nullable String id) {

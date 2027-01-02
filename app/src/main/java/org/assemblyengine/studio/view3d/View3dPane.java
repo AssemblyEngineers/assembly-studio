@@ -2361,10 +2361,9 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     showReadout();
   }
 
-  /// Switches the "Plan changes" layer off, as the view's menu does. The bar leaves with it, so the
-  /// view takes the keyboard.
+  /// Closes the open plan's comparison. The bar leaves with it, so the view takes the keyboard.
   private void closeComparison() {
-    if (actions != null) MenuBars.dispatch(actions, "scene.toggle-plan");
+    if (actions != null) MenuBars.dispatch(actions, "scene.close-comparison");
     requestFocusInWindow();
   }
 

@@ -86,7 +86,10 @@ class PlanChangesViewTest {
       assertEquals("Close comparison", close.getAccessibleContext().getAccessibleName());
       var keys = Actions.get("scene.toggle-plan").keyText();
       assertFalse(keys.isBlank());
-      assertEquals("Close comparison (" + keys + ")", close.getToolTipText());
+      assertEquals(
+          "Close comparison. " + keys + " hides plan changes for every plan.",
+          close.getToolTipText());
+      assertEquals("scene.close-comparison", close.getClientProperty("studio.actionId"));
       close.doClick(0);
       assertEquals(List.of("dismissed"), dismissed);
     });

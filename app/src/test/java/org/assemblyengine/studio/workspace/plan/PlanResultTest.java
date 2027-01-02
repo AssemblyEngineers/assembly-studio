@@ -2,7 +2,6 @@ package org.assemblyengine.studio.workspace.plan;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.awt.Component;
@@ -73,27 +72,34 @@ class PlanResultTest {
   }
 
   @Test
-  void theResultOffersAComparisonTheViewHasLeft() throws Exception {
+  void theOfferFollowsThePlanPutAwayWhateverTheResult() throws Exception {
     SwingUtilities.invokeAndWait(() -> {
       StudioTheme.install(Theme.DARK);
       var pane = new PlanPane(SITE, plan -> {});
       var dispatched = new ArrayList<String>();
       pane.attachActions(recording(dispatched));
       pane.showPlan(APPLIED, PlanInspection.inspect(SITE, APPLIED));
-      pane.result(CHECKED);
-      var row = (Container) named(pane, "selectedPlanResult");
-      assertNull(named(row, "selectedPlanComparison"));
+      var compare = (JButton) named(pane, "selectedPlanComparison");
+      var row = compare.getParent();
+      assertFalse(row.isVisible());
 
       pane.comparisonPutAway(APPLIED);
-      var compare = (JButton) named(row, "selectedPlanComparison");
+      assertTrue(row.isVisible(), "a plan closed from the bar has no build result");
       assertEquals("Show comparison", compare.getText());
       compare.doClick(0);
       assertEquals(List.of("scene.toggle-plan"), dispatched);
 
+      pane.result(
+          new WorldChangeResult(
+              OTHER, Banner.Kind.INFO, "Rolled back", "The world matches.", null, null));
+      assertTrue(row.isVisible(), "the last result is about another plan");
+      pane.showPlan(OTHER, PlanInspection.inspect(SITE, OTHER));
+      assertFalse(row.isVisible(), "the comparison put away is another plan's");
+      pane.showPlan(APPLIED, PlanInspection.inspect(SITE, APPLIED));
+      assertTrue(row.isVisible());
+
       pane.comparisonPutAway(null);
-      assertNull(named(row, "selectedPlanComparison"));
-      pane.comparisonPutAway(OTHER);
-      assertNull(named(row, "selectedPlanComparison"), "the comparison left is another plan's");
+      assertFalse(row.isVisible());
     });
   }
 

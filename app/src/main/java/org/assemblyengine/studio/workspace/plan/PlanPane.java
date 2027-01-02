@@ -108,7 +108,7 @@ public final class PlanPane extends StudioPanel implements PlanStanding.Evidence
   private final PlanLead lead = new PlanLead();
   private final ResultRow resultRow = new ResultRow();
   private @Nullable WorldChangeResult result;
-  // The plan whose comparison a verified build took off the 3D view, or null.
+  // The plan whose comparison the 3D view has put away, after a build or from its bar, or null.
   private @Nullable String comparisonLeft;
   private final Prose snapshotLine = Prose.small("", "text-secondary");
   // Said beside the counts, which stay those of the plan: they do not show the undo.
@@ -145,6 +145,8 @@ public final class PlanPane extends StudioPanel implements PlanStanding.Evidence
   private final InspectorGroup countsCard;
   private final InspectorGroup elementsCard;
   private final InspectorGroup actionsCard;
+  private final JButton showComparison = Buttons.quiet("Show comparison", Buttons.Height.COMPACT);
+  private final JPanel comparisonRow = Ui.row(0, showComparison);
   private final InspectorGroup detailsCard;
   private final MaterialPanel material = new MaterialPanel();
   private final PlanRenders renders;
@@ -305,7 +307,10 @@ public final class PlanPane extends StudioPanel implements PlanStanding.Evidence
           if (actions != null) MenuBars.dispatch(actions, SHOW_PLAN);
         });
     showInPreview.putClientProperty("studio.actionId", SHOW_PLAN);
-    actionsCard = new InspectorGroup(null, flush(Ui.row(gap, showInPreview, nextRow)));
+    configureComparisonOffer();
+    actionsCard =
+        new InspectorGroup(
+            null, flush(Ui.column(0, Ui.row(gap, showInPreview, nextRow), comparisonRow)));
     actionsCard.setName("selectedPlanPreviewActions");
     countsCard = new InspectorGroup(null, Ui.stack(gap, figures, summary, rolledBackLine));
     countsCard.setName("selectedPlanCounts");
@@ -379,18 +384,33 @@ public final class PlanPane extends StudioPanel implements PlanStanding.Evidence
     showResult();
   }
 
-  /// Takes the plan whose comparison the 3D view has left after a build, or null for none, so that
-  /// the build's result can offer it again.
+  /// Takes the plan whose comparison the 3D view has put away, or null for none, so that the pane
+  /// can offer it again while that plan is open.
   public void comparisonPutAway(@Nullable String plan) {
     comparisonLeft = plan;
-    showResult();
+    showComparisonOffer();
+  }
+
+  private void configureComparisonOffer() {
+    showComparison.setName("selectedPlanComparison");
+    showComparison.setToolTipText(
+        "Show comparison (" + Actions.get("scene.toggle-plan").keyText() + ")");
+    showComparison.putClientProperty("studio.actionId", "scene.toggle-plan");
+    showComparison.addActionListener(e -> {
+      if (actions != null) MenuBars.dispatch(actions, "scene.toggle-plan");
+    });
+  }
+
+  // Of the open plan alone, since a plan closed from the bar has no build result, and the last
+  // result can be about another plan.
+  private void showComparisonOffer() {
+    comparisonRow.setVisible(
+        !receiptShowing && selectedPlan != null && selectedPlan.equals(comparisonLeft));
   }
 
   private void showResult() {
-    var last = result;
-    if (last == null || receiptShowing || !last.plan().equals(selectedPlan))
-      resultRow.show(null, false, actions);
-    else resultRow.show(last, last.plan().equals(comparisonLeft), actions);
+    boolean shown = result != null && !receiptShowing && result.plan().equals(selectedPlan);
+    resultRow.show(shown ? result : null, actions);
   }
 
   /// Titles the header for what is on show and whether it is the plan the current design would
@@ -414,6 +434,7 @@ public final class PlanPane extends StudioPanel implements PlanStanding.Evidence
     showChip(receiptShowing || selectedPlan == null ? null : stateLabel);
     planTabs.setEnabledAt(MATERIAL_TAB, !receiptShowing);
     showResult();
+    showComparisonOffer();
   }
 
   /// Shows the applied-state chip for `label`, or none when null. A receipt or no plan has none.
@@ -1091,7 +1112,6 @@ public final class PlanPane extends StudioPanel implements PlanStanding.Evidence
   /// The result of the last world command, with its one next step.
   private static final class ResultRow extends StudioPanel {
     private @Nullable WorldChangeResult shown;
-    private boolean offersComparison;
     private int widthHint;
 
     ResultRow() {
@@ -1101,11 +1121,9 @@ public final class PlanPane extends StudioPanel implements PlanStanding.Evidence
       setVisible(false);
     }
 
-    void show(
-        @Nullable WorldChangeResult result, boolean comparison, @Nullable ActionContext actions) {
-      if (Objects.equals(result, shown) && comparison == offersComparison) return;
+    void show(@Nullable WorldChangeResult result, @Nullable ActionContext actions) {
+      if (Objects.equals(result, shown)) return;
       shown = result;
-      offersComparison = comparison;
       removeAll();
       setVisible(result != null);
       if (result != null)
@@ -1116,39 +1134,21 @@ public final class PlanPane extends StudioPanel implements PlanStanding.Evidence
                 "",
                 result.detail(),
                 null,
-                steps(result, actions)));
+                step(result, actions)));
       revalidate();
       repaint();
     }
 
-    private JComponent[] steps(WorldChangeResult shown, @Nullable ActionContext actions) {
-      var buttons = new ArrayList<JComponent>();
-      if (actions == null) return new JComponent[0];
-      var next = shown.action();
+    private JComponent[] step(WorldChangeResult shown, @Nullable ActionContext actions) {
+      if (shown.action() == null || actions == null) return new JComponent[0];
+      var id = shown.action();
       // A result with an action has its label.
-      if (next != null)
-        buttons.add(
-            button(
-                "selectedPlanResultStep",
-                Objects.requireNonNull(shown.actionLabel()),
-                next,
-                actions));
-      if (offersComparison) {
-        var compare =
-            button("selectedPlanComparison", "Show comparison", "scene.toggle-plan", actions);
-        compare.setToolTipText(
-            "Show comparison (" + Actions.get("scene.toggle-plan").keyText() + ")");
-        buttons.add(compare);
-      }
-      return buttons.toArray(JComponent[]::new);
-    }
-
-    private static JButton button(String name, String label, String id, ActionContext actions) {
-      var button = Buttons.secondary(label, Buttons.Height.COMPACT);
-      button.setName(name);
+      var button =
+          Buttons.secondary(Objects.requireNonNull(shown.actionLabel()), Buttons.Height.COMPACT);
+      button.setName("selectedPlanResultStep");
       button.putClientProperty("studio.actionId", id);
       button.addActionListener(event -> MenuBars.dispatch(actions, id));
-      return button;
+      return new JComponent[] {button};
     }
 
     void setWidthHint(int width) {

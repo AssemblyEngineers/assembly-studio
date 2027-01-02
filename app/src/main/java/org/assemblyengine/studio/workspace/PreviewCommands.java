@@ -201,6 +201,10 @@ record PreviewCommands(
     commands.bind(
         "scene.finding-source", marks::goToFindingSource, marks::findingSourceUnavailable);
     commands.bind("scene.toggle-plan", moving(marks::togglePlan));
+    commands.bind(
+        "scene.close-comparison",
+        moving(marks::closeComparison),
+        marks::closeComparisonUnavailable);
     commands.bind("scene.toggle-findings", moving(marks::toggleFindings));
     bindPlanChanges(commands);
     commands.delegate(

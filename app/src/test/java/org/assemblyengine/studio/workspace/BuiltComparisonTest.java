@@ -1,5 +1,6 @@
 package org.assemblyengine.studio.workspace;
 
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
@@ -26,7 +27,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-/// What the window does with the comparison of a plan once the check of its build matches.
+/// What the window does with the comparison of a plan once the check of its build matches, or once
+/// it is closed from its bar.
 class BuiltComparisonTest {
   @TempDir Path temporary;
   private StagedOperationFixture fixture;
@@ -34,7 +36,7 @@ class BuiltComparisonTest {
   private WorkspaceView view;
 
   @BeforeEach
-  void buildTheOpenPlan() throws Exception {
+  void openThePlan() throws Exception {
     fixture = new StagedOperationFixture(temporary);
     plan = fixture.savePlan(7, 7).id();
     var site = DemoSite.openLocal(fixture.site);
@@ -47,7 +49,9 @@ class BuiltComparisonTest {
     var inspected = PlanInspection.inspect(fixture.site, plan);
     SwingUtilities.invokeAndWait(() -> view.showInspectedPlan(plan, inspected));
     await(() -> view.isActionSelected("scene.toggle-plan"), "the plan's comparison");
+  }
 
+  private void build() throws Exception {
     var read = fixture.allowRefreshAfterApply();
     fixture.reply(
         """
@@ -95,12 +99,14 @@ class BuiltComparisonTest {
 
   @Test
   void aCheckedBuildLeavesTheComparisonAndThePlanPaneOffersIt() throws Exception {
+    build();
     await(() -> !view.isActionSelected("scene.toggle-plan"), "the comparison to be put away");
     await(() -> offer() != null, "the offer to show the comparison");
   }
 
   @Test
   void theOfferOpensTheComparisonAfterThePlanWasLeft() throws Exception {
+    build();
     await(() -> offer() != null, "the offer to show the comparison");
     SwingUtilities.invokeAndWait(() -> {
       view.clearInspectedPlan();
@@ -116,7 +122,31 @@ class BuiltComparisonTest {
     assertTrue(onUiThread(() -> view.isActionSelected("scene.toggle-plan")));
   }
 
-  /// The offer under the build's result. The side panel can be on another pane, which hides the
+  @Test
+  void closingFromTheBarIsOfThisComparisonAlone() throws Exception {
+    SwingUtilities.invokeAndWait(() -> barClose().doClick(0));
+    await(() -> !view.isActionSelected("scene.toggle-plan"), "the comparison to close");
+    await(() -> offer() != null, "the offer to show the comparison");
+
+    SwingUtilities.invokeAndWait(() -> offer().doClick(0));
+    await(() -> view.isActionSelected("scene.toggle-plan"), "the comparison again");
+    assertTrue(onUiThread(() -> offer() == null));
+
+    SwingUtilities.invokeAndWait(() -> barClose().doClick(0));
+    var other = fixture.savePlan(5, 5).id();
+    var inspected = PlanInspection.inspect(fixture.site, other);
+    SwingUtilities.invokeAndWait(() -> view.showInspectedPlan(other, inspected));
+    await(() -> view.isActionSelected("scene.toggle-plan"), "the other plan's comparison");
+    assertTrue(onUiThread(() -> offer() == null));
+  }
+
+  private AbstractButton barClose() {
+    var found = shown(view.view3dPane(), "planChangesClose");
+    assertNotNull(found, "the bar's close button");
+    return found;
+  }
+
+  /// The offer to show the comparison again. The side panel can be on another pane, which hides the
   /// Plan pane as a whole, so the search starts inside it.
   private AbstractButton offer() {
     for (var child : view.planPane().getComponents()) {

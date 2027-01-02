@@ -47,6 +47,8 @@ public final class StandInServe {
             if any(c[0] in '89' for c in chosen): time.sleep(0.5)
             # One that starts with c is not answered for while a file beside the log says to hold.
             while any(c[0]=='c' for c in chosen) and os.path.exists(sys.argv[1]+'.hold-c'): time.sleep(0.02)
+            # None is answered for while the hold file for every world is there.
+            while chosen and os.path.exists(sys.argv[1]+'.hold'): time.sleep(0.02)
             if bad:
               send({'jsonrpc':'2.0','id':i,'error':{'code':-32803,'message':'Context rejected','data':{'problems':[{'input':n} for n in bad]}}})
               continue
@@ -56,6 +58,8 @@ public final class StandInServe {
             send({'jsonrpc':'2.0','id':i,'result':ctx})
           elif method=='ae/elements':
             send({'jsonrpc':'2.0','id':i,'result':{'elements':[],'versions':{},'stale':True,'snapshot':None}})
+          elif method=='ae/scene/tiles':
+            send({'jsonrpc':'2.0','id':i,'result':{'assets':p.get('assets'),'compile':None,'stale':False,'tiles':[],'versions':{}}})
           elif method=='shutdown': send({'jsonrpc':'2.0','id':i,'result':None})
           elif method=='exit': sys.exit(0)
         """);

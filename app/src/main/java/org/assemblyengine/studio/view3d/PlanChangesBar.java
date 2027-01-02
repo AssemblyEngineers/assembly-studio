@@ -74,8 +74,12 @@ final class PlanChangesBar extends StudioPanel {
   private JComponent highlightAndClose() {
     var close = Buttons.quiet(Icons.get("close"), "Close comparison", Buttons.Height.COMPACT);
     close.setName("planChangesClose");
-    close.putClientProperty("studio.actionId", "scene.toggle-plan");
-    close.setToolTipText("Close comparison (" + Actions.get("scene.toggle-plan").keyText() + ")");
+    close.putClientProperty("studio.actionId", "scene.close-comparison");
+    // Closing has no keys of its own, so the tooltip gives those of the whole layer.
+    close.setToolTipText(
+        "Close comparison. "
+            + Actions.get("scene.toggle-plan").keyText()
+            + " hides plan changes for every plan.");
     close.addActionListener(event -> view.dismiss());
     // Not Ui.row, whose box layout can keep its old width once the highlight switch is left out.
     var end = new StudioPanel(new BorderLayout(StudioTheme.px("space-4"), 0));

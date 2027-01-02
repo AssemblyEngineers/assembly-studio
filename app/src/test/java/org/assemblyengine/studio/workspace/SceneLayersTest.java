@@ -415,7 +415,7 @@ class SceneLayersTest {
   }
 
   @Test
-  void theBarsCloseButtonSwitchesPlanChangesOff() throws Exception {
+  void theBarsCloseButtonClosesTheComparisonAndTheLayersCommandBringsItBack() throws Exception {
     choosePlan();
     until(() -> onUiThread(() -> named(view.view3dPane(), "planChangesBar").isVisible()));
 
@@ -424,6 +424,7 @@ class SceneLayersTest {
 
     assertFalse(view.sceneLayers().plan().isVisible());
     assertFalse(onUiThread(() -> named(view.view3dPane(), "planChangesBar").isVisible()));
+    assertNotNull(view.unavailableReason("scene.close-comparison"));
     SwingUtilities.invokeAndWait(() -> view.run("scene.toggle-plan"));
     assertTrue(onUiThread(() -> named(view.view3dPane(), "planChangesBar").isVisible()));
   }
