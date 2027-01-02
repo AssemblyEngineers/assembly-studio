@@ -128,6 +128,23 @@ class RealFindingFixReviewTest {
       assertEquals(SITE, onEdt(editor::currentFile));
       Files.writeString(root.resolve(FLOOR), original);
 
+      // The watcher can announce the restored file while the fresh decision is opening it.
+      // Report the write through Studio and wait for the new check before previewing again.
+      long previous = engine.completedDesignCheck().orElseThrow().compile();
+      engine.filesWritten(List.of(FLOOR));
+      EngineWaits.await(
+          engine,
+          () ->
+              !engine.checkingDesign()
+                  && engine
+                      .completedDesignCheck()
+                      .filter(check -> check.compile() > previous)
+                      .isPresent()
+                  && engine.checkedWithChosenInputs()
+                  && engine.diagnostics().stream()
+                      .anyMatch(d -> d.file().equals(FLOOR.toString()) && !d.fixTitle().isBlank()),
+          "a fresh check for the restored floor");
+
       var fresh = preview(review, updates);
       SwingUtilities.invokeAndWait(() -> review.accept(fresh));
       assertEquals("Fix applied to the open design file.", settled(updates).message());
