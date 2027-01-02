@@ -77,11 +77,16 @@ jobs:
           set -euo pipefail
           git init -q assembly-engine
           git -C assembly-engine remote add origin https://github.com/AssemblyEngineers/assembly-engine.git
+          # Maintenance left running after a fetch can change the shallow file under the next one.
+          git -C assembly-engine config maintenance.auto false
+          git -C assembly-engine config gc.auto 0
+          revisions=()
           for pin in assembly-studio/tools/engine-runtime/{runtime-revision,old-site-revision} earthworks-installer/tools/engine-runtime/runtime-revision; do
             revision=$(cat "$pin")
             [[ "$revision" =~ ^[0-9a-f]{40}$ ]]
-            git -C assembly-engine fetch --no-tags --depth=1 origin "$revision"
+            revisions+=("$revision")
           done
+          git -C assembly-engine fetch --no-tags --depth=1 origin "${revisions[@]}"
           (cd assembly-studio && ./gradlew :app:installEngine :app:installOldSiteEngine --max-workers=4)
           (cd earthworks-installer && ./gradlew :app:installEngine --max-workers=4)
           for project in assembly-earthworks assembly-urban-infrastructure; do
