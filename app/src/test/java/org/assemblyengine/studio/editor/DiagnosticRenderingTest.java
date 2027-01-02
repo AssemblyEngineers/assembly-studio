@@ -16,6 +16,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import javax.imageio.ImageIO;
 import javax.swing.SwingUtilities;
 import javax.swing.text.BadLocationException;
+import org.assemblyengine.studio.lsp.FindingPlace;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.UnavailableLanguageServer;
 import org.assemblyengine.studio.theme.StudioTheme;
@@ -54,6 +55,52 @@ class DiagnosticRenderingTest {
         editor.refresh();
         assertTrue(area.getParserNotices().isEmpty());
         assertEquals(SOURCE, area.getText());
+      } finally {
+        editor.dispose();
+      }
+    });
+  }
+
+  @ParameterizedTest
+  @EnumSource(Theme.class)
+  void relatedMarksAreLighterAndDisappearWithThePrimary(Theme theme) throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(theme);
+      var range = new LanguageServer.Diagnostic.SourceRange(0, RANGE_START, RANGE_END);
+      var link = new FindingPlace(FILE, range, "Also named bust", SOURCE);
+      var evidence = new LanguageServer.Diagnostic.Evidence(0, "First name", List.of(link), "bust");
+      var primary =
+          new LanguageServer.Diagnostic(
+              "first.ae",
+              0,
+              0,
+              4,
+              1,
+              "AE2005",
+              null,
+              null,
+              "Repeated name",
+              null,
+              "",
+              "",
+              null,
+              true,
+              null,
+              null,
+              null,
+              evidence);
+      var diagnostics = new AtomicReference<>(List.of(primary));
+      var editor = new AeEditor(FILE, SOURCE, serverWithDiagnostics(diagnostics));
+      try {
+        editor.refresh();
+        var notice = editor.area().getParserNotices().getFirst();
+        assertEquals(RANGE_START, notice.getOffset());
+        assertEquals(4, notice.getLength());
+        assertEquals(StudioTheme.color("text-secondary"), notice.getColor());
+        assertTrue(notice.getToolTipText().contains("Also named bust"));
+        diagnostics.set(List.of());
+        editor.refresh();
+        assertTrue(editor.area().getParserNotices().isEmpty());
       } finally {
         editor.dispose();
       }

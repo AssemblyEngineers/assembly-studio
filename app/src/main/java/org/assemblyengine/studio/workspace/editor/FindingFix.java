@@ -162,7 +162,7 @@ public record FindingFix(String title, Range reportedRange, String uri, List<Tex
     var range = LanguageRange.read(diagnostic.get("range"));
     return range != null
         && range.start().equals(new LanguageRange.Position(finding.line(), finding.start()))
-        && range.end().equals(new LanguageRange.Position(finding.line(), finding.end()));
+        && range.end().equals(new LanguageRange.Position(finding.endLine(), finding.end()));
   }
 
   private static boolean severityMatches(@Nullable Object value, int expected) {
@@ -185,7 +185,7 @@ public record FindingFix(String title, Range reportedRange, String uri, List<Tex
     var reported =
         new Range(
             new Position(finding.line(), finding.start()),
-            new Position(finding.line(), finding.end()));
+            new Position(finding.endLine(), finding.end()));
     return edits == null
         ? new Offer(null, "The engine returned unsupported text changes. Open their source.")
         : new Offer(new FindingFix(finding.fixTitle(), reported, uri, edits), null);

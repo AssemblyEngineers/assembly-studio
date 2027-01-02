@@ -168,6 +168,20 @@ class ContractSchemaTest {
   }
 
   @Test
+  void onlyAStoppedJobCanSupplyStopPlaces() {
+    var result =
+        """
+        {"job":"%s","outcome":"stopped","files":[],"edit":null,
+         "report":{"summary":"Stopped","stops":[]},
+         "stopPlaces":[{"index":0,"path":"piece.ae","start":[1,2],"end":[2,4],"hash":"%s"}]}
+        """
+            .formatted(ID, ID);
+    JOB.validate(Json.parse(result), "result");
+    var failed = Json.parse(result.replace("stopped", "failed"));
+    assertThrows(ContractSchema.Violation.class, () -> JOB.validate(failed, "result"));
+  }
+
+  @Test
   void patternsEnumsAndConditionsAreChecked() {
     var result =
         "{\"job\":\""

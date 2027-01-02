@@ -23,6 +23,7 @@ final class HoverCard {
     var card = new StringBuilder("<html><body style='width: 400px; padding: 4px'>");
     appendLabeled(card, 0, headline(diagnostic), "");
     appendLocation(card, diagnostic, file);
+    if (!diagnostic.primaryLabel().isBlank()) appendLabeled(card, 4, "", diagnostic.primaryLabel());
     appendDetails(card, diagnostic);
     entry.ifPresent(catalogEntry -> appendCatalogText(card, catalogEntry));
     // The source card provides the same details when opened from the gutter.

@@ -5,9 +5,11 @@ import java.awt.KeyboardFocusManager;
 import javax.swing.AbstractAction;
 import javax.swing.BorderFactory;
 import javax.swing.KeyStroke;
+import org.assemblyengine.studio.lsp.LanguageServer.Diagnostic;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.Icons;
+import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Ui;
 import org.assemblyengine.studio.workspace.inspector.DesignMessage;
@@ -53,6 +55,22 @@ final class FindingCard extends StudioPanel {
                 content.focusFirstAction();
               }
             });
+  }
+
+  void links(Diagnostic diagnostic, FindingNavigation navigation) {
+    if (diagnostic.related().isEmpty() && diagnostic.primaryLabel().isBlank()) return;
+    var links = Ui.column(StudioTheme.px("space-2"));
+    if (!diagnostic.primaryLabel().isBlank())
+      links.add(Prose.small(diagnostic.primaryLabel(), "text-secondary"));
+    for (var place : diagnostic.related()) {
+      var button = Buttons.link(place.label(), Buttons.Height.COMPACT);
+      button.setName("findingRelatedSource");
+      button.setActionCommand("finding.go-to-source");
+      button.setToolTipText(place.file() + " (" + (place.range().line() + 1) + ")");
+      button.addActionListener(e -> navigation.related(diagnostic, place));
+      links.add(button);
+    }
+    add(links, BorderLayout.SOUTH);
   }
 
   void refreshMove(DesignMessage.@Nullable Action action) {

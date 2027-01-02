@@ -18,6 +18,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
@@ -69,6 +70,43 @@ class RealOutdatedDiagnosticsTest {
     OPEN,
     CLOSED,
     REOPENED
+  }
+
+  @Test
+  void aDuplicateInAnUnsavedSecondFileHasOneFindingAndClearsWithTheEdit() throws Exception {
+    var site = createSite(SAVED);
+    var other = Path.of("bay/second.ae");
+    var saved = SAVED.replace("platform", "other");
+    Files.writeString(site.resolve(other), saved);
+    var duplicate = "# 😀\r\n" + SAVED;
+    try (var server = WorldServeFixture.connect(AE, site)) {
+      EngineWaits.awaitReady(server);
+      server.openDocument(FILE, SAVED);
+      server.openDocument(other, duplicate);
+      EngineWaits.await(server, () -> duplicates(server).size() == 1, "one duplicate finding");
+      var finding = duplicates(server).getFirst();
+      assertFalse(finding.primaryLabel().isBlank());
+      assertEquals(1, finding.related().size());
+      var link = finding.related().getFirst();
+      assertFalse(link.label().isBlank());
+      var primary = Path.of(finding.file());
+      assertEquals(Set.of(FILE, other), Set.of(primary, link.file()));
+      assertName(server.buffer(primary).orElseThrow(), finding.primaryRange());
+      var source = server.buffer(link.file()).orElseThrow();
+      assertTrue(link.matches(source));
+      assertName(source, link.range());
+      server.changeDocument(other, saved);
+      EngineWaits.await(server, () -> duplicates(server).isEmpty(), "the duplicate to clear");
+      assertEquals(saved, Files.readString(site.resolve(other)));
+    }
+  }
+
+  private static List<LanguageServer.Diagnostic> duplicates(LanguageServer server) {
+    return server.diagnostics().stream().filter(d -> d.code().equals("AE2005")).toList();
+  }
+
+  private static void assertName(String text, LanguageServer.Diagnostic.SourceRange range) {
+    assertEquals("platform", text.substring(range.offsetIn(text), range.endOffsetIn(text)));
   }
 
   @ParameterizedTest(name = "{0}")

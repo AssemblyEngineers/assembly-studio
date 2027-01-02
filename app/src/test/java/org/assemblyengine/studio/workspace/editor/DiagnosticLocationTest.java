@@ -2,11 +2,14 @@ package org.assemblyengine.studio.workspace.editor;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.file.Path;
 import java.util.stream.Stream;
 import org.assemblyengine.studio.lsp.LanguageServer.Diagnostic;
+import org.assemblyengine.studio.serve.StopPlace;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
 
@@ -76,6 +79,22 @@ class DiagnosticLocationTest {
     assertTrue(DiagnosticLocation.from(diagnostic("x", 0, 0, 0)).orElseThrow().fits(""));
     assertFalse(DiagnosticLocation.from(diagnostic("x", 0, 0, 1)).orElseThrow().fits(""));
     assertFalse(DiagnosticLocation.from(diagnostic("x", 0, 1, 1)).orElseThrow().fits(""));
+  }
+
+  @Test
+  void aStopJumpMustStillMatchTheJobCaptureWhenTheEditorOpens() {
+    var text = "😀a\r\nbc";
+    var hash = "de8d074e573c85737cd4ea95566d48d81f84b1ae83f4d90dbcce035dee53b7e0";
+    var place =
+        new StopPlace(
+            Path.of("piece.ae"), new StopPlace.Point(1, 2), new StopPlace.Point(2, 2), hash);
+    var jump = DiagnosticLocation.from(place);
+    assertNull(jump.resolveIn(text.replace("a", "z")));
+    var checked = jump.resolveIn(text);
+    assertEquals(1, checked.line());
+    assertEquals(3, checked.column());
+    assertEquals(2, checked.endLine());
+    assertEquals(1, checked.end());
   }
 
   private static Diagnostic diagnostic(String file, int line, int start, int end) {

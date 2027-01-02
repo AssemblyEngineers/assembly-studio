@@ -4,6 +4,7 @@ import java.awt.BorderLayout;
 import java.awt.Component;
 import java.awt.Dimension;
 import java.awt.event.FocusListener;
+import java.nio.file.Path;
 import java.util.Objects;
 import javax.swing.AbstractButton;
 import javax.swing.BorderFactory;
@@ -90,6 +91,14 @@ public final class DesignMessagePanel extends StudioPanel {
     row.add(controls);
     add(row, BorderLayout.NORTH);
     add(rawDetails, BorderLayout.CENTER);
+  }
+
+  void stopSource(String reason, Path file, Runnable open) {
+    var link = Buttons.link("Go to source", Buttons.Height.COMPACT);
+    link.setActionCommand(DesignMessages.GO_TO_SOURCE);
+    link.setToolTipText(Html.literal(reason + " (" + file + ")"));
+    link.addActionListener(e -> open.run());
+    rawDetails.add(link);
   }
 
   private static JLabel messageIcon(DesignMessage.Kind kind) {

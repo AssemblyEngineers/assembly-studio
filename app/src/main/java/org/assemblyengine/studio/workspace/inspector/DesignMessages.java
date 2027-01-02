@@ -81,6 +81,12 @@ public final class DesignMessages {
   private final BiConsumer<@Nullable Span, @Nullable Span> showStop;
   private final Consumer<Findings.Finding> openFinding;
   private @Nullable Consumer<Findings.Finding> showFinding;
+  private @Nullable Consumer<ReportedStop> stopSource;
+
+  public void onStopSource(Consumer<ReportedStop> source) {
+    stopSource = source;
+  }
+
   private @Nullable WorldSite moveSite;
   private @Nullable BiConsumer<String, Diagnostic> newDesignFile;
   private @Nullable Predicate<Path> designFileListed;
@@ -443,11 +449,11 @@ public final class DesignMessages {
     viewport.accept(inView ? notice : null);
   }
 
-  private static DesignMessagePanel inspectorNotice(
+  private DesignMessagePanel inspectorNotice(
       DesignMessage message, @Nullable DesignAddress address, @Nullable Object source) {
     if (address == null
         || !(source instanceof Diagnostic diagnostic)
-        || !FindingCopy.unlistedBlock(diagnostic)) return new DesignMessagePanel(message);
+        || !FindingCopy.unlistedBlock(diagnostic)) return notice(message, source);
     return new DesignMessagePanel(
         new DesignMessage(
             message.kind(),
@@ -457,11 +463,23 @@ public final class DesignMessages {
             message.secondary()));
   }
 
+  private DesignMessagePanel notice(DesignMessage message, @Nullable Object source) {
+    var panel = new DesignMessagePanel(message);
+    var jump = stopSource;
+    if (jump != null && source instanceof ReportedStop stop && !stop.earlierDesign()) {
+      stop.value()
+          .place()
+          .ifPresent(place ->
+              panel.stopSource(stop.value().reason(), place.file(), () -> jump.accept(stop)));
+    }
+    return panel;
+  }
+
   /// A builder-facing stop reason gets a separate hint naming the affected setting.
   private @Nullable DesignMessagePanel viewportNotice(
       @Nullable DesignMessage message, @Nullable DesignAddress address, @Nullable Object source) {
     if (message == null) return null;
-    var notice = new DesignMessagePanel(message);
+    var notice = notice(message, source);
     if (source instanceof ReportedStop stop
         && address != null
         && stop.builderReason()
@@ -674,7 +692,7 @@ public final class DesignMessages {
     var range =
         new Range(
             new Position(diagnostic.line(), diagnostic.start()),
-            new Position(diagnostic.line(), diagnostic.end()));
+            new Position(diagnostic.endLine(), diagnostic.end()));
     if (diagnostic.choiceSource() != null && staleChoiceSource(members, diagnostic)) {
       var member = staleChoiceMember(members, diagnostic, range.start());
       return new DesignAddress(

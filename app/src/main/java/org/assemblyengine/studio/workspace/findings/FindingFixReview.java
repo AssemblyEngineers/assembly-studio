@@ -200,7 +200,7 @@ final class FindingFixReview implements AutoCloseable {
     if (!finding.positioned()
         || finding.line() < 0
         || finding.start() < 0
-        || finding.end() < finding.start())
+        || !finding.primaryRange().ordered())
       return "This finding has no usable source range. Open its source.";
     return null;
   }

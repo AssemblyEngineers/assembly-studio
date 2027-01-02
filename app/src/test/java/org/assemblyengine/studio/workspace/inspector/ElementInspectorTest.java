@@ -37,6 +37,7 @@ import java.util.function.Supplier;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
 import javax.imageio.ImageIO;
+import javax.swing.AbstractButton;
 import javax.swing.JButton;
 import javax.swing.JComponent;
 import javax.swing.JLabel;
@@ -68,6 +69,7 @@ import org.assemblyengine.studio.serve.MemberType;
 import org.assemblyengine.studio.serve.MemberValue;
 import org.assemblyengine.studio.serve.ServeChannel;
 import org.assemblyengine.studio.serve.Span;
+import org.assemblyengine.studio.serve.StopPlace;
 import org.assemblyengine.studio.serve.WorkspaceClient;
 import org.assemblyengine.studio.shapes.DesignAddress;
 import org.assemblyengine.studio.shapes.ElementShapes;
@@ -1219,6 +1221,60 @@ public class ElementInspectorTest {
       assertTrue(action.getWidth() >= action.getPreferredSize().width);
     });
     SwingUtilities.invokeAndWait(panel::dispose);
+  }
+
+  @Test
+  void aStopSourceLinkKeepsItsReasonAndSubjectAndExpiresWithTheDesign() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var element = new Element("sample", "cells", "kernel", "piece.ae", 0, 8, null);
+      var lsp = fakeLanguageServer(element, null, "piece.ae");
+      var selection = new ElementSelection();
+      var file = Path.of("piece.ae");
+      selection.select("sample", file);
+      var inspector = new ElementInspector(lsp, new SchematicView(), selection);
+      var point = new org.assemblyengine.studio.serve.Point(1, 2, 3);
+      var place =
+          new StopPlace(file, new StopPlace.Point(2, 2), new StopPlace.Point(2, 4), "0".repeat(64));
+      var stop =
+          new JobClient.Stop(
+              "Too wide",
+              new Span(point, point),
+              Optional.of(
+                  new Jobs.Subject("sample", "rows", OptionalInt.of(1), Optional.of("width"))),
+              Optional.of(place));
+      var current = new AtomicReference<>(new ReportedStop(stop, true, false));
+      var opened = new AtomicReference<ReportedStop>();
+      var messages =
+          new DesignMessages(
+              inspector,
+              view -> {},
+              lsp,
+              null,
+              selection,
+              (address, action) -> fail(action),
+              name -> List.of(current.get()),
+              (span, setting) -> {},
+              finding -> fail("No finding"));
+      messages.onStopSource(opened::set);
+      messages.refresh();
+      var panel = components(inspector, DesignMessagePanel.class).findFirst().orElseThrow();
+      panel.toggleDetails();
+      var link =
+          components(panel, AbstractButton.class)
+              .filter(button -> DesignMessages.GO_TO_SOURCE.equals(button.getActionCommand()))
+              .findFirst()
+              .orElseThrow();
+      assertTrue(link.getToolTipText().contains(stop.reason()));
+      link.doClick(0);
+      assertEquals(current.get(), opened.get());
+      current.set(new ReportedStop(stop, true, true));
+      messages.refresh();
+      assertTrue(
+          components(inspector, AbstractButton.class)
+              .noneMatch(button -> DesignMessages.GO_TO_SOURCE.equals(button.getActionCommand())));
+      inspector.dispose();
+    });
   }
 
   @Test

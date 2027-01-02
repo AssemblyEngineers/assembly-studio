@@ -109,7 +109,7 @@ public final class DeclarationAttribution {
   private static boolean containsPrimaryRange(Element element, Diagnostic diagnostic) {
     var line = diagnostic.line();
     return diagnostic.positioned()
-        && containsRange(element, line, diagnostic.start(), line, diagnostic.end());
+        && containsRange(element, line, diagnostic.start(), diagnostic.endLine(), diagnostic.end());
   }
 
   /// A checked range starts inside the declaration and may end at its exclusive boundary.

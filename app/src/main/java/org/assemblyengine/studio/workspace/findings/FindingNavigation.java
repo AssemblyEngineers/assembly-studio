@@ -1,11 +1,13 @@
 package org.assemblyengine.studio.workspace.findings;
 
+import java.nio.file.Path;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 import org.assemblyengine.studio.findings.Findings;
+import org.assemblyengine.studio.lsp.FindingPlace;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.workspace.editor.DiagnosticLocation;
 import org.assemblyengine.studio.workspace.editor.EditorPanel;
@@ -88,6 +90,27 @@ public final class FindingNavigation {
       }
     }
     goTo(diagnostic);
+  }
+
+  public void related(LanguageServer.Diagnostic diagnostic, FindingPlace link) {
+    if (diagnostic.related().contains(link))
+      checked(
+          DiagnosticLocation.from(link),
+          () ->
+              lsp.diagnostics().contains(diagnostic)
+                  && lsp.buffer(Path.of(diagnostic.file()))
+                      .map(diagnostic::matchesSource)
+                      .orElse(true));
+  }
+
+  /// Recheck the origin and the evidence as the destination file finishes opening.
+  public void checked(DiagnosticLocation target, BooleanSupplier current) {
+    if (closed || !current.getAsBoolean()) return;
+    var asked = place.get();
+    editor.open(
+        Optional.of(target),
+        () -> !closed && asked.equals(place.get()) && current.getAsBoolean(),
+        result -> arrival.arrived(result, null, Presentation.SOURCE));
   }
 
   /// Drops every jump still waiting for its file, and ignores later ones.

@@ -2,6 +2,7 @@ package org.assemblyengine.studio.workspace.findings;
 
 import java.awt.Rectangle;
 import java.util.HashMap;
+import java.util.Map;
 import java.util.Objects;
 import java.util.function.Consumer;
 import org.assemblyengine.studio.editor.AeEditor;
@@ -29,6 +30,11 @@ public final class InlineFindings {
   private final DesignMessages messages;
   private final Consumer<String> run;
   private final Consumer<Findings.Finding> open;
+  private @Nullable FindingNavigation navigation;
+
+  public void navigation(FindingNavigation navigation) {
+    this.navigation = navigation;
+  }
 
   private Findings.@Nullable Finding finding;
   private @Nullable FindingCard card;
@@ -70,7 +76,10 @@ public final class InlineFindings {
     }
     if (card != null && active != null && active.cardOpen())
       card.refreshMove(messages.finding(Objects.requireNonNull(finding)).action());
-    if (active != null) syncMarks(active, text);
+    for (var tab : editor.openTabs()) {
+      if (tab.editor == active) syncMarks(tab.editor, text);
+      else syncMarks(tab.editor, repairText(tab.editor));
+    }
   }
 
   /// Opens the card for `shown` at the caret, if its file is the selected editor's.
@@ -85,6 +94,7 @@ public final class InlineFindings {
     line = active.area().getCaretLineNumber();
     var opened = new FindingCard(message(shown), () -> run.accept("finding.close"));
     card = opened;
+    if (navigation != null) opened.links(diagnosticOf(shown), navigation);
     opened.bindFindingKeys(run::accept);
     active.showCard(line, opened, false);
     opened.scrollRectToVisible(new Rectangle(opened.getSize()));
@@ -123,6 +133,8 @@ public final class InlineFindings {
     int length = active.area().getDocument().getLength();
     for (var live : findings.live()) {
       var diagnostic = diagnosticOf(live);
+      if (!diagnostic.related().isEmpty() || diagnostic.endLine() != diagnostic.line())
+        return active.area().getText();
       var repair = diagnostic.repairLocation();
       if (repair != null && repair.sourceLength() == length && path.equals(diagnostic.file()))
         return active.area().getText();
@@ -136,6 +148,7 @@ public final class InlineFindings {
     int lines = active.area().getLineCount();
     for (var live : findings.live()) {
       var diagnostic = diagnosticOf(live);
+      if (text != null && !diagnostic.matchesSource(text)) continue;
       int at = diagnostic.displayRange(text).line();
       if (!diagnostic.positioned() || !path.equals(diagnostic.file()) || at < 0 || at >= lines)
         continue;
@@ -157,12 +170,35 @@ public final class InlineFindings {
               icon,
               () -> open.accept(marked)));
     });
+    if (text != null) addRelatedMarks(active, text, lineMarks);
     active.findingMarks(lineMarks);
+  }
+
+  private void addRelatedMarks(AeEditor active, String text, Map<Integer, FindingMark> lineMarks) {
+    for (var live : findings.live()) {
+      var diagnostic = diagnosticOf(live);
+      for (var link : diagnostic.related()) {
+        if (!active.file().equals(link.file()) || !link.matches(text)) continue;
+        var icon = Icons.get("info", StudioTheme.px("icon-sm"), "text-secondary");
+        lineMarks.putIfAbsent(
+            link.range().line(),
+            new FindingMark(
+                link.label(),
+                link.label(),
+                icon,
+                () -> {
+                  if (lsp.diagnostics().contains(diagnostic)
+                      && link.matches(active.area().getText())) open.accept(live);
+                }));
+      }
+    }
   }
 
   private boolean current(@Nullable String text) {
     var diagnostic = diagnosticOf(finding);
-    return diagnostic.displayRange(text).line() == line && lsp.diagnostics().contains(diagnostic);
+    return (text == null || diagnostic.matchesSource(text))
+        && diagnostic.displayRange(text).line() == line
+        && lsp.diagnostics().contains(diagnostic);
   }
 
   /// The diagnostic of a live finding. Marks, cards and repair text are made from live ones only,

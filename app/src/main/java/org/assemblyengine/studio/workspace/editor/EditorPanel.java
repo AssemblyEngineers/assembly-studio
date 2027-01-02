@@ -1369,7 +1369,7 @@ public final class EditorPanel extends ToolWindow
     var range =
         new WorkspaceEdit.Range(
             new WorkspaceEdit.Position(finding.line(), finding.start()),
-            new WorkspaceEdit.Position(finding.line(), finding.end()));
+            new WorkspaceEdit.Position(finding.endLine(), finding.end()));
     // A choice is a bare word in the tuned syntax, so the repair writes the word itself.
     var replacement = new WorkspaceEdit.TextEdit(range, word);
     var edit =
@@ -2527,6 +2527,21 @@ public final class EditorPanel extends ToolWindow
     if (request instanceof EditorOpen.Element element) {
       tab.elementView.reveal(element.lastLine());
       caret.revealed(tab);
+    }
+    if (request instanceof EditorOpen.DiagnosticJump jump) {
+      var target = jump.target();
+      if (target.source() != null || target.stop() != null) {
+        var checked = target.resolveIn(tab.buffer.liveText());
+        if (checked == null) {
+          refuseOpen(request, Outcome.INVALID);
+          return;
+        }
+        var area = tab.editor.area();
+        int end = caretOffset(area, checked.endLine(), checked.end() + 1);
+        int start = area.getCaretPosition();
+        area.setCaretPosition(end);
+        area.moveCaretPosition(start);
+      }
     }
     request.finish(Outcome.OPENED);
     if (request instanceof Restore restore) restoreNext(restore.sequence());
