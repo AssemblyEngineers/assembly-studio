@@ -772,7 +772,7 @@ class ReviewProvenanceTest {
   }
 
   private void makeSite() throws Exception {
-    fixture = EarthworksWorkspaceFixture.copy(temporary);
+    fixture = EarthworksWorkspaceFixture.copySite(temporary);
     write(auxiliary, AUXILIARY_SAVED);
   }
 

@@ -346,7 +346,7 @@ class FindingSurfacesTest {
 
   @Test
   void aMissingEarthworkBraceUsesTheEnginesExactMessageAcrossSurfaces() throws Exception {
-    var fixture = EarthworksSite.copyTo(root.resolve("site"));
+    var fixture = EarthworksSite.copyAsBuiltTo(root.resolve("site"));
     var site = fixture.site();
     var model = EarthworksWorkspaceFixture.world(fixture);
     var engine = (LanguageServerSession) model.lsp();

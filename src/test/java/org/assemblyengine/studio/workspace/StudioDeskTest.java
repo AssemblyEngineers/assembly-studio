@@ -70,6 +70,7 @@ import javax.swing.KeyStroke;
 import javax.swing.RepaintManager;
 import javax.swing.SwingConstants;
 import javax.swing.SwingUtilities;
+import org.assemblyengine.studio.FixtureSite;
 import org.assemblyengine.studio.actions.Actions;
 import org.assemblyengine.studio.actions.Availability;
 import org.assemblyengine.studio.actions.SettingsDialog;
@@ -1546,7 +1547,7 @@ class StudioDeskTest {
   void exploreGuidesAnUnavailableExtensionSearch(Theme theme, @TempDir Path directory)
       throws Exception {
     var site = directory.toRealPath().resolve("site");
-    copySiteFixture(Path.of("fixtures/test-extension/site"), site);
+    FixtureSite.copy(Path.of("fixtures/test-extension/site"), site, FixtureSite::travels);
     var settings = directory.resolve("state");
     rememberExtension(site, settings, "fixture.test", "declined");
     var preferences = new StudioPreferences(settings.resolve("preferences.properties"));
@@ -1710,7 +1711,8 @@ class StudioDeskTest {
   void exploreFindsLoadedToolsAlongsideAnUnavailableExtension(@TempDir Path directory)
       throws Exception {
     var site = directory.toRealPath().resolve("site");
-    copySiteFixture(Path.of(System.getenv("STUDIO_NEXT_EARTHWORKS")), site);
+    var earthworks = Path.of(System.getenv("STUDIO_NEXT_EARTHWORKS"));
+    FixtureSite.copy(earthworks, site, FixtureSite::travels);
     addTestComponent(site);
     var settings = directory.resolve("state");
     rememberExtension(site, settings, "earthworks", "declined");
@@ -1808,7 +1810,7 @@ class StudioDeskTest {
   private static void verifyTools(Path fixture, String component, Path directory, DeskFocus focus)
       throws Exception {
     var site = directory.toRealPath().resolve("site");
-    copySiteFixture(fixture, site);
+    FixtureSite.copy(fixture, site, FixtureSite::travels);
     var settings = directory.resolve("state");
     var preferences = new StudioPreferences(settings.resolve("preferences.properties"));
     var runtime = System.getenv("AE_TEST_RUNTIME");
@@ -1849,18 +1851,6 @@ class StudioDeskTest {
             owner.siteActions().actions().stream()
                 .anyMatch(action -> action.id().startsWith("extension." + component + ".")));
       });
-    }
-  }
-
-  private static void copySiteFixture(Path fixture, Path site) throws IOException {
-    try (var files = Files.walk(fixture)) {
-      for (var file : files.toList()) {
-        var relative = fixture.relativize(file);
-        if (relative.startsWith(".ae/jobs") || relative.startsWith(".ae/plans")) continue;
-        var target = site.resolve(relative);
-        if (Files.isDirectory(file)) Files.createDirectories(target);
-        else Files.copy(file, target);
-      }
     }
   }
 

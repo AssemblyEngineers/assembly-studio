@@ -82,7 +82,7 @@ class WorkspaceResponsivenessTest {
   private record BenchmarkWorkspace(Path site, WorkspaceView view, LanguageServerSession engine) {}
 
   private BenchmarkWorkspace openWorkspace(Meter meter) throws Exception {
-    var fixture = EarthworksSite.copyRequiredTo(temporary.resolve("site"));
+    var fixture = EarthworksSite.copyRequiredAsBuiltTo(temporary.resolve("site"));
     var site = fixture.site();
     for (int i = 0; i < 2_000; i++)
       Files.writeString(site.resolve("survey-" + i + ".txt"), "Survey note\n");

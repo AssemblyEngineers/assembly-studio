@@ -22,6 +22,7 @@ import javax.swing.JButton;
 import javax.swing.JTextArea;
 import javax.swing.JTextField;
 import javax.swing.SwingUtilities;
+import org.assemblyengine.studio.FixtureSite;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.lsp.LanguageServerSession;
@@ -225,16 +226,7 @@ class CurrentDesignDeskTest {
   private static Path copyFixture(Path temporary) throws IOException {
     var source = Path.of(System.getenv("STUDIO_NEXT_EARTHWORKS"));
     var site = temporary.resolve("site");
-    try (var paths = Files.walk(source)) {
-      for (var path : paths.toList()) {
-        var relative = source.relativize(path);
-        if (relative.startsWith(".ae/jobs") || relative.startsWith(".ae/plans")) continue;
-        var target = site.resolve(relative);
-        if (Files.isDirectory(path)) Files.createDirectories(target);
-        else Files.copy(path, target);
-      }
-    }
-    return site.toRealPath();
+    return FixtureSite.copy(source, site, FixtureSite::travels);
   }
 
   private static StudioPreferences preferences(Path site, Path settings) throws IOException {

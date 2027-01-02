@@ -37,6 +37,7 @@ import javax.swing.JViewport;
 import javax.swing.SwingUtilities;
 import javax.swing.text.BadLocationException;
 import javax.swing.text.JTextComponent;
+import org.assemblyengine.studio.FixtureSite;
 import org.assemblyengine.studio.WorkspaceTestSupport;
 import org.assemblyengine.studio.actions.Actions;
 import org.assemblyengine.studio.actions.CommandPaletteTest;
@@ -365,7 +366,7 @@ class FindingFixPresenterTest {
   }
 
   private void prepareSameLineSite(String source) throws Exception {
-    fixture = EarthworksWorkspaceFixture.copy(temporary);
+    fixture = EarthworksWorkspaceFixture.copySite(temporary);
     var file = fixture.site().resolve("repairs/west/piers.ae");
     Files.createDirectories(file.getParent());
     Files.writeString(file, source);
@@ -821,7 +822,7 @@ class FindingFixPresenterTest {
   }
 
   private void design(Path file, String name, int x, String block) throws Exception {
-    var source = fixture.site().resolve(Path.of("bay").relativize(file));
+    var source = FixtureSite.inAssembly(fixture.site(), Path.of("bay").relativize(file).toString());
     Files.createDirectories(source.getParent());
     Files.writeString(
         source,

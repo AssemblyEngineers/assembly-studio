@@ -17,6 +17,7 @@ import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
 import javax.swing.SwingUtilities;
+import org.assemblyengine.studio.FixtureSite;
 import org.assemblyengine.studio.lsp.WorldServeFixture;
 import org.assemblyengine.studio.settings.SiteState;
 import org.assemblyengine.studio.settings.SiteStateStore;
@@ -238,7 +239,7 @@ class LiveCameraFramingTest extends LiveCameraSupport {
   @Test
   void reopeningRestoresAllFramesBothCutsAndTheDesignAddress() throws Exception {
     var fixture = fixture();
-    var file = fixture.site().resolve("grade.ae");
+    var file = FixtureSite.inAssembly(fixture.site(), "grade.ae");
     var text = Files.readString(file);
     assertTrue(text.contains("} }\n  ]"));
     Files.writeString(file, text.replace("} }\n  ]", SECOND_AREA));
@@ -311,7 +312,7 @@ class LiveCameraFramingTest extends LiveCameraSupport {
   /// Restoring a selection without a saved camera fits the whole design inside the usable pane.
   @Test
   void aSelectionPutBackWithNoSavedCameraFramesTheWholeDesign() throws Exception {
-    var fixture = fixture();
+    var fixture = siteFixture();
     Files.writeString(
         fixture.site().resolve("east.ae"),
         "cells east {\n  box = { min = [13, -60, 13] max = [15, -60, 15] }\n"
@@ -381,10 +382,10 @@ class LiveCameraFramingTest extends LiveCameraSupport {
   @Test
   void theFirstViewOfAFreshSiteShowsItsWholeRegion() throws Exception {
     var fixture = fixture();
-    // A fresh site has only site.ae: no design file and nothing solved for one.
-    Files.delete(fixture.site().resolve("grade.ae"));
-    Files.delete(fixture.site().resolve("data/solved/grade.solved"));
-    try (var store = Files.walk(fixture.site().resolve("data/stores"))) {
+    // A fresh site has its declaration, no design file and nothing solved for one.
+    Files.delete(FixtureSite.inAssembly(fixture.site(), "grade.ae"));
+    Files.delete(FixtureSite.inAssembly(fixture.site(), "data/solved/grade.solved"));
+    try (var store = Files.walk(FixtureSite.inAssembly(fixture.site(), "data/stores"))) {
       for (var file : store.sorted(Comparator.reverseOrder()).toList()) Files.delete(file);
     }
     var narrow = new Dimension(1280, 900);

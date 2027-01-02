@@ -21,6 +21,7 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.EarthworksSite;
+import org.assemblyengine.studio.FixtureSite;
 import org.assemblyengine.studio.TestEngine;
 import org.assemblyengine.studio.api.Viewport;
 import org.assemblyengine.studio.api.Workspace;
@@ -55,7 +56,7 @@ class RealProposalTest {
   @TempDir Path temp;
 
   private static String copyInput(Path site, String directory) throws Exception {
-    var source = EarthworksSite.source().resolve(".ae").resolve(directory);
+    var source = FixtureSite.store(EarthworksSite.source()).resolve(directory);
     assertTrue(
         Files.isDirectory(source),
         "Build the Earthworks fixture with ./gradlew build fixtureSite: " + source);

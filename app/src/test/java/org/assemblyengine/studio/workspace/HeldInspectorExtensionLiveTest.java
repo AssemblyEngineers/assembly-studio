@@ -12,6 +12,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import javax.swing.SwingUtilities;
 import javax.swing.text.JTextComponent;
+import org.assemblyengine.studio.FixtureSite;
 import org.assemblyengine.studio.WorkspaceTestSupport;
 import org.assemblyengine.studio.lsp.LanguageServerSession;
 import org.assemblyengine.studio.shapes.LevelValidation;
@@ -40,7 +41,7 @@ class HeldInspectorExtensionLiveTest {
   @Test
   void aHeldEarthworkKeepsItsOwnLevelCheckAndSolveState() throws Exception {
     var fixture = EarthworksWorkspaceFixture.copy(temporary);
-    Files.writeString(fixture.site().resolve(OTHER), OTHER_DESIGN);
+    Files.writeString(FixtureSite.inAssembly(fixture.site(), OTHER.toString()), OTHER_DESIGN);
     var model = fixture.world();
     var engine = (LanguageServerSession) model.lsp();
     var view = fixture.open(Theme.DARK, model);

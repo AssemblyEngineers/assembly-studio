@@ -181,7 +181,15 @@ abstract class LiveCameraSupport {
   record Fixture(Path site, StudioPreferences preferences, Path executable) {}
 
   Fixture fixture() throws Exception {
-    var fixture = EarthworksSite.copyTo(temporary.resolve("site"));
+    return fixture(EarthworksSite.copyAsBuiltTo(temporary.resolve("site")));
+  }
+
+  /// A `site.ae` folder, for a test that converts it itself.
+  Fixture siteFixture() throws Exception {
+    return fixture(EarthworksSite.copyTo(temporary.resolve("site")));
+  }
+
+  private Fixture fixture(EarthworksSite fixture) throws Exception {
     var site = fixture.site();
     var preferences = fixture.preferences(temporary.resolve("state"));
     return new Fixture(site, preferences, fixture.engine());

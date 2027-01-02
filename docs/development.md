@@ -119,19 +119,30 @@ goes in `~/.config/assembly-studio/test-runtimes/`, apart from the engines that 
 
 ### Fixture sites
 
-Some tests run against a site that a sibling extension checkout generates. Each test copies the
-site first and never writes to it. Both builds need a Java 25 JDK, Python 3.10 or newer, the pinned
+Some tests run against a fixture that a sibling extension checkout generates. Each test copies it
+first and never writes to it. Both builds need a Java 25 JDK, Python 3.10 or newer, the pinned
 Engine runtime and the Engine and Studio API packages.
 
-| Site | Build it | Studio finds it in | Or name it with |
+| Fixture | Build it | Studio finds it in | Or name it with |
 | --- | --- | --- | --- |
 | Earthworks | `./gradlew fixtureSite` in `assembly-earthworks` | `../assembly-earthworks/build/fixture` | `AE_EARTHWORKS_FIXTURE` |
 | Urban Infrastructure, which also holds Earthworks | `./gradlew fixtureSite` in `assembly-urban-infrastructure` | `../assembly-urban-infrastructure/build/fixture` | `AE_URBAN_INFRASTRUCTURE_FIXTURE` |
 
-A test that needs a site you have not built is skipped. A variable that names a missing directory,
-or a site whose component does not match the digest in its `ae.lock`, fails the test instead. The
-two paths under `../` are relative to the Studio checkout, so set the variables when you work in a
-Git worktree somewhere else. For each sibling's package credentials and runtime setup, see
+The sibling builds a world with one assembly: `world.ae`, `world.lock`, the assembly's folder with
+`assembly.ae`, its design files and `data`, and the components and saved inputs in `.ae-world`. A
+folder from an older build, with `site.ae`, `ae.lock` and `.ae`, still works.
+
+Tests that open a world mostly take it as built. Tests that need a `site.ae` folder, such as those
+of the old Engine or of the conversion itself, get the world turned back into one by `FixtureSite`.
+`FixtureSiteTest` converts that folder again and fails if the design files, `data`, the
+declarations or the pinned components differ from the world. The world must have exactly one
+assembly folder.
+
+A test that needs a fixture you have not built is skipped. A variable that names a missing
+directory, or a fixture whose component does not match the digest in its `world.lock` (`ae.lock` in
+an older one), fails the test instead. The two paths under `../` are relative to the Studio
+checkout, so set the variables when you work in a Git worktree somewhere else. For each sibling's
+package credentials and runtime setup, see
 [Earthworks integration checks](https://github.com/AssemblyEngineers/assembly-earthworks/blob/main/docs/reference.md#offline-integration-checks)
 and [Urban Infrastructure build and check](https://github.com/AssemblyEngineers/assembly-urban-infrastructure/blob/main/docs/reference.md#build-and-check).
 

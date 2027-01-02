@@ -24,6 +24,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.TreeMap;
@@ -47,6 +48,7 @@ import javax.swing.SwingUtilities;
 import javax.swing.text.JTextComponent;
 import javax.swing.tree.DefaultMutableTreeNode;
 import javax.swing.undo.UndoManager;
+import org.assemblyengine.studio.FixtureSite;
 import org.assemblyengine.studio.actions.MenuBars;
 import org.assemblyengine.studio.cli.Engine;
 import org.assemblyengine.studio.demo.DemoSite;
@@ -779,11 +781,15 @@ class CellEditorWorkspaceTest {
 
   static Path storedRegistry(Path site) throws Exception {
     var fixture = Path.of(System.getenv("STUDIO_NEXT_EARTHWORKS"));
-    var entry = StoredInputs.list(fixture).newestRegistry().orElseThrow();
-    var file = Path.of(".ae/registry", entry.digest() + ".json");
-    var copy = site.toRealPath().resolve(file);
+    // StoredInputs refuses to list a world, so the newest dump is found by its file time.
+    Path newest;
+    try (var dumps = Files.list(FixtureSite.store(fixture).resolve("registry"))) {
+      newest =
+          dumps.max(Comparator.comparingLong(dump -> dump.toFile().lastModified())).orElseThrow();
+    }
+    var copy = site.toRealPath().resolve(".ae/registry").resolve(newest.getFileName());
     Files.createDirectories(copy.getParent());
-    return Files.copy(fixture.resolve(file), copy);
+    return Files.copy(newest, copy);
   }
 
   /// The Earthworks fixture's registry lists only air, dirt and stone. This keeps its entry for

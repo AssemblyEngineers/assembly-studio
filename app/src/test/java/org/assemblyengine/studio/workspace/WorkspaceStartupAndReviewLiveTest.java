@@ -49,7 +49,7 @@ class WorkspaceStartupAndReviewLiveTest {
 
   @BeforeEach
   void open() throws Exception {
-    var fixture = EarthworksSite.copyTo(temporary.resolve("site"));
+    var fixture = EarthworksSite.copyAsBuiltTo(temporary.resolve("site"));
     site = fixture.site();
     model = EarthworksWorkspaceFixture.world(fixture);
     var preferences = fixture.preferences(temporary.resolve("state"));

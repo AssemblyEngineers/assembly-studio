@@ -156,7 +156,7 @@ abstract class EarthworksPadReachSupport {
   }
 
   Live open(Theme theme, UnaryOperator<String> fixtureEdit, GroundFixture ground) throws Exception {
-    var fixture = EarthworksWorkspaceFixture.copy(temporary);
+    var fixture = EarthworksWorkspaceFixture.copySite(temporary);
     fixture.editDesign(fixtureEdit);
     var inputs = surveyInputs(fixture, ground);
     var model = fixture.world();

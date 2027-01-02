@@ -813,7 +813,7 @@ class SolveAndCheckpointReviewLiveTest {
   /// @param stall while this file exists, every engine started after the window opens never
   ///   answers, as a stalled engine does
   private void open(Theme theme, Path stall) throws Exception {
-    var fixture = EarthworksSite.copyTo(temporary.resolve("site"));
+    var fixture = EarthworksSite.copyAsBuiltTo(temporary.resolve("site"));
     site = fixture.site();
     var model = EarthworksWorkspaceFixture.world(fixture);
     engine = (LanguageServerSession) model.lsp();

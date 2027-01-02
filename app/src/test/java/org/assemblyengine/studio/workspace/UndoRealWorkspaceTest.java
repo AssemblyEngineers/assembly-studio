@@ -704,7 +704,7 @@ class UndoRealWorkspaceTest {
       String extraDesign, Theme theme, DelayedWorkspacePrint gate, ManualEngineTimer clock)
       throws Exception {
     var fixture =
-        EarthworksWorkspaceFixture.copyTo(
+        EarthworksWorkspaceFixture.copySite(
             temporary.resolve("earthworks"), temporary.resolve("earthworks-state"));
     if (!extraDesign.isEmpty())
       Files.writeString(

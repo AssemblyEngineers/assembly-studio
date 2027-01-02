@@ -24,6 +24,7 @@ import javax.swing.AbstractButton;
 import javax.swing.JTextField;
 import javax.swing.SwingUtilities;
 import javax.swing.text.JTextComponent;
+import org.assemblyengine.studio.FixtureSite;
 import org.assemblyengine.studio.WorkspaceTestSupport;
 import org.assemblyengine.studio.api.Contributions.LevelRange;
 import org.assemblyengine.studio.api.Contributions.LevelSettings;
@@ -83,8 +84,9 @@ class EarthworksProtectionLiveTest {
   void aSecondDesignFileWithdrawsAndRestoresTheSurveyedPadLevel() throws Exception {
     var fixture = EarthworksWorkspaceFixture.copyUnsolved(temporary);
     var site = fixture.fixture();
-    Files.writeString(site.site().resolve(EarthworksWorkspaceFixture.DESIGN), GRADE);
-    Files.writeString(site.site().resolve("boundary.ae"), "# Site protection\n");
+    Files.writeString(
+        FixtureSite.inAssembly(site.site(), EarthworksWorkspaceFixture.DESIGN.toString()), GRADE);
+    Files.writeString(FixtureSite.inAssembly(site.site(), "boundary.ae"), "# Site protection\n");
     var model = fixture.world();
     var engine = (LanguageServerSession) model.lsp();
     var view = fixture.open(Theme.DARK, model);

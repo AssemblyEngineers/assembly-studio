@@ -37,6 +37,7 @@ import javax.swing.JTextField;
 import javax.swing.KeyStroke;
 import javax.swing.SwingUtilities;
 import javax.swing.text.JTextComponent;
+import org.assemblyengine.studio.FixtureSite;
 import org.assemblyengine.studio.actions.SiteActions.SiteAction;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.lsp.LanguageContext.Change;
@@ -322,16 +323,8 @@ class StudioDeskFloatingPaneTest {
 
   private static Path reviewSite(Path site) throws IOException {
     var fixture = Path.of(System.getenv("STUDIO_NEXT_EARTHWORKS"));
-    for (var input :
-        List.of("site.ae", "ae.lock", ".ae/components", ".ae/registry", ".ae/snapshots")) {
-      try (var paths = Files.walk(fixture.resolve(input))) {
-        for (var source : paths.toList()) {
-          var target = site.resolve(fixture.relativize(source));
-          if (Files.isDirectory(source)) Files.createDirectories(target);
-          else Files.copy(source, target);
-        }
-      }
-    }
+    var inputs = List.of("site.ae", "ae.lock", ".ae/components", ".ae/registry", ".ae/snapshots");
+    FixtureSite.copy(fixture, site, path -> inputs.stream().anyMatch(path::startsWith));
     Files.writeString(
         site.resolve("keyboard-review.ae"),
         """

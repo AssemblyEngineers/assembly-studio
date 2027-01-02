@@ -19,6 +19,7 @@ import javax.swing.JTree;
 import javax.swing.SwingUtilities;
 import javax.swing.tree.DefaultMutableTreeNode;
 import javax.swing.tree.TreePath;
+import org.assemblyengine.studio.FixtureSite;
 import org.assemblyengine.studio.WorkspaceTestSupport;
 import org.assemblyengine.studio.actions.MenuBars;
 import org.assemblyengine.studio.lsp.EngineWaits;
@@ -120,7 +121,7 @@ class RealDesignCurrentTest {
   private PendingDesign openPendingDesign() throws Exception {
     var fixture =
         EarthworksWorkspaceFixture.copyTo(temporary.resolve("site"), temporary.resolve("state"));
-    var source = fixture.site().resolve("grade.ae");
+    var source = FixtureSite.inAssembly(fixture.site(), "grade.ae");
     // The saved solution no longer matches the declaration, so the engine reports AE3005.
     var good = Files.readString(source).replace("max = [10, -56, 10]", "max = [11, -56, 10]");
     Files.writeString(source, good);

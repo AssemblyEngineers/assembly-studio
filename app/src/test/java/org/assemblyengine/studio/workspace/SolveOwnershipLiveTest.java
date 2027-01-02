@@ -34,6 +34,7 @@ import javax.swing.MenuSelectionManager;
 import javax.swing.SwingUtilities;
 import javax.swing.plaf.basic.BasicPopupMenuUI;
 import org.assemblyengine.studio.EarthworksSite;
+import org.assemblyengine.studio.FixtureSite;
 import org.assemblyengine.studio.TestEngine;
 import org.assemblyengine.studio.WorkspaceTestSupport;
 import org.assemblyengine.studio.actions.Actions;
@@ -73,7 +74,7 @@ class SolveOwnershipLiveTest {
   void keyboardSolveOptionsUndoThePublishedResultWithAnUnrelatedTopEdit(Theme theme)
       throws Exception {
     var fixture = EarthworksWorkspaceFixture.copy(temporary);
-    Files.writeString(fixture.site().resolve("notes.ae"), "# before\n");
+    Files.writeString(FixtureSite.inAssembly(fixture.site(), "notes.ae"), "# before\n");
     var model = fixture.world();
     var unrelated = fixture.site().resolve("bay/notes.ae");
     var engine = (LanguageServerSession) model.lsp();
@@ -276,7 +277,7 @@ class SolveOwnershipLiveTest {
   @Test
   void workspaceUndoFallbackCannotReplayANewerStepWithTheSameName() throws Exception {
     var fixture = EarthworksWorkspaceFixture.copy(temporary);
-    Files.writeString(fixture.site().resolve("notes.ae"), "# before\n");
+    Files.writeString(FixtureSite.inAssembly(fixture.site(), "notes.ae"), "# before\n");
     var model = fixture.world();
     var unrelated = fixture.site().resolve("bay/notes.ae");
     var engine = (LanguageServerSession) model.lsp();
@@ -427,7 +428,7 @@ class SolveOwnershipLiveTest {
     var fixture = EarthworksWorkspaceFixture.copy(temporary);
     var marker = Path.of("bay/marker.ae");
     Files.writeString(
-        fixture.site().resolve("marker.ae"),
+        FixtureSite.inAssembly(fixture.site(), "marker.ae"),
         """
         cells marker {
           box = { min = [1, -60, 1] max = [1, -60, 1] }
@@ -483,7 +484,7 @@ class SolveOwnershipLiveTest {
 
   @Test
   void anEarthworkKeepsItsRepairReasonAndTheLandformKeepsItsSolveOwner() throws Exception {
-    var fixture = EarthworksWorkspaceFixture.copy(temporary);
+    var fixture = EarthworksWorkspaceFixture.copySite(temporary);
     WorldServeFixture.convert(fixture.executable(), fixture.site());
     installOtherModule(fixture.site());
     var model = fixture.world();

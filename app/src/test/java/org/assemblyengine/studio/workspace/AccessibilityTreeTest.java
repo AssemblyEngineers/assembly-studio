@@ -56,7 +56,7 @@ class AccessibilityTreeTest {
 
   @Test
   void theWorkspaceOfARealEngineSaysNothingFromAHiddenComponent() throws Exception {
-    var fixture = EarthworksSite.copyTo(temporary.resolve("earthworks"));
+    var fixture = EarthworksSite.copyAsBuiltTo(temporary.resolve("earthworks"));
     var site = fixture.site();
     var model = EarthworksWorkspaceFixture.world(fixture);
     var preferences = fixture.preferences(temporary.resolve("earthworks-state"));

@@ -79,16 +79,31 @@ public record EarthworksSite(Path site, Path engine, String studioModuleDigest) 
   }
 
   public static EarthworksSite copyTo(Path destination, Contents contents) throws IOException {
-    return copyTo(destination, contents, false);
+    return copyTo(destination, contents, false, false);
   }
 
   /// Tests that opt into a live workstation workflow require the fixture and runtime to be present.
   public static EarthworksSite copyRequiredTo(Path destination) throws IOException {
-    return copyTo(destination, Contents.SAVED, true);
+    return copyTo(destination, Contents.SAVED, true, false);
   }
 
-  private static EarthworksSite copyTo(Path destination, Contents contents, boolean required)
+  /// For a test that opens a world and neither needs a `site.ae` folder nor converts one: a fixture
+  /// that is a world stays as Earthworks built it. An older fixture is copied as `copyTo` does.
+  public static EarthworksSite copyAsBuiltTo(Path destination) throws IOException {
+    return copyAsBuiltTo(destination, Contents.SAVED);
+  }
+
+  public static EarthworksSite copyAsBuiltTo(Path destination, Contents contents)
       throws IOException {
+    return copyTo(destination, contents, false, true);
+  }
+
+  public static EarthworksSite copyRequiredAsBuiltTo(Path destination) throws IOException {
+    return copyTo(destination, Contents.SAVED, true, true);
+  }
+
+  private static EarthworksSite copyTo(
+      Path destination, Contents contents, boolean required, boolean asBuilt) throws IOException {
     var fixture = fixture();
     var source = fixture.built(required);
     var component = fixture.pinned(source, true).orElseThrow();
@@ -97,7 +112,10 @@ public record EarthworksSite(Path site, Path engine, String studioModuleDigest) 
     boolean executable = Files.isExecutable(engine);
     if (required && !executable) throw new IOException(message);
     assumeTrue(executable, message);
-    var site = FixtureSite.copy(source, destination, contents::includes);
+    var site =
+        asBuilt
+            ? FixtureSite.copyAsBuilt(source, destination, contents::includes)
+            : FixtureSite.copy(source, destination, contents::includes);
     return new EarthworksSite(site, engine, component.sha256());
   }
 

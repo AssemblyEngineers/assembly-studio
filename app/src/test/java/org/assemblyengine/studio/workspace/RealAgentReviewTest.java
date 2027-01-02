@@ -21,6 +21,7 @@ import javax.swing.JLabel;
 import javax.swing.JTabbedPane;
 import javax.swing.SwingUtilities;
 import javax.swing.text.JTextComponent;
+import org.assemblyengine.studio.FixtureSite;
 import org.assemblyengine.studio.WorkspaceTestSupport;
 import org.assemblyengine.studio.lsp.LanguageServerSession;
 import org.assemblyengine.studio.theme.Theme;
@@ -113,7 +114,8 @@ class RealAgentReviewTest {
 
   private void review(Theme theme, ReviewScenario scenario) throws Exception {
     var fixture = EarthworksWorkspaceFixture.copy(temporary);
-    var source = fixture.site().resolve(EarthworksWorkspaceFixture.DESIGN);
+    var source =
+        FixtureSite.inAssembly(fixture.site(), EarthworksWorkspaceFixture.DESIGN.toString());
     var original = scenario.initialSource(Files.readString(source));
     if (scenario != ReviewScenario.SOLVED) Files.writeString(source, original);
 

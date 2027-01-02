@@ -12,7 +12,9 @@ import tempfile
 import textwrap
 import time
 import unittest
+from unittest import mock
 
+import run
 from run import RUN_PROCESSES
 
 TOOL = pathlib.Path(__file__).resolve().parent
@@ -626,6 +628,35 @@ class RunTest(unittest.TestCase):
         ).stdout.strip()
         folders = [user / "Library/Caches", pathlib.Path(own), pathlib.Path("/private/tmp")]
         self.assertEqual([str(folder / "studio-window-tests.lock") for folder in folders], paths[:-1])
+
+
+class FixtureTest(unittest.TestCase):
+    def found(self, *files):
+        """What run.earthworks() answers beside a sibling fixture that holds `files`."""
+        with tempfile.TemporaryDirectory() as folder:
+            checkouts = pathlib.Path(folder)
+            fixture = checkouts / "assembly-earthworks" / "build" / "fixture"
+            fixture.mkdir(parents=True)
+            for name in files:
+                (fixture / name).touch()
+            root = checkouts / "assembly-studio"
+            git = subprocess.CompletedProcess([], 0, stdout=f"{root / '.git'}\n")
+            with (
+                mock.patch.object(run, "ROOT", root),
+                mock.patch.object(run.subprocess, "run", return_value=git),
+                mock.patch.dict(os.environ, {"AE_EARTHWORKS_FIXTURE": ""}),
+            ):
+                answer = run.earthworks()
+            return None if answer is None else answer == fixture
+
+    def test_a_site_folder_and_a_world_are_both_found(self):
+        self.assertTrue(self.found("site.ae", "ae.lock"))
+        self.assertTrue(self.found("world.ae", "world.lock"))
+
+    def test_an_unfinished_world_is_not_found(self):
+        self.assertIsNone(self.found())
+        self.assertIsNone(self.found("world.ae"))
+        self.assertIsNone(self.found("world.lock"))
 
 
 if __name__ == "__main__":
