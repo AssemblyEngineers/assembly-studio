@@ -1,3 +1,4 @@
+import org.gradle.api.tasks.testing.logging.TestExceptionFormat
 import org.gradle.process.CommandLineArgumentProvider
 import org.gradle.testing.jacoco.plugins.JacocoTaskExtension
 import java.io.BufferedInputStream
@@ -594,6 +595,46 @@ fun digest(file: File, algorithm: String): String {
 
 fun sha256(file: File) = digest(file, "SHA-256")
 
+// Split Gradle's class files, including tests with no naming convention. Keep nested classes
+// together and use their combined size as a rough measure of work. Ties always follow path order.
+fun Test.selectPart(value: String) {
+    val match = Regex("([1-9][0-9]*)/([1-9][0-9]*)").matchEntire(value)
+    val part = match?.groupValues?.get(1)?.toIntOrNull()
+    val count = match?.groupValues?.get(2)?.toIntOrNull()
+    require(part != null && count != null && part <= count) {
+        "Expected -PtestPart=number/count with 1 <= number <= count, got '$value'."
+    }
+    testLogging {
+        events("skipped", "failed")
+        exceptionFormat = TestExceptionFormat.FULL
+    }
+    doFirst {
+        val sizes = sortedMapOf<String, Long>()
+        testClassesDirs.asFileTree.matching { include("**/*.class") }.visit {
+            if (!isDirectory) {
+                val path = relativePath.pathString
+                check(sizes.put(path, size) == null) { "Duplicate test class: $path" }
+            }
+        }
+        val groups = sizes.keys.groupBy { it.removeSuffix(".class").substringBefore('$') }
+        check(count <= groups.size) { "Cannot split ${groups.size} class groups into $count parts." }
+        val parts = List(count) { mutableListOf<String>() }
+        val weights = LongArray(count)
+        val work = groups.values.associateWith { files -> files.sumOf { sizes.getValue(it) } }
+        for ((group, weight) in work.entries.sortedByDescending { it.value }) {
+            val next = weights.indices.minBy { weights[it] }
+            parts[next].addAll(group)
+            weights[next] += weight
+        }
+        val assigned = parts.flatten()
+        check(assigned.size == sizes.size && assigned.toSet() == sizes.keys && parts.none { it.isEmpty() }) {
+            "Each test class must belong to exactly one nonempty part."
+        }
+        val selected = parts[part - 1]
+        logger.lifecycle("Test part $value selects ${selected.size} of ${sizes.size} class files.")
+        setIncludes(selected)
+    }
+}
 
 tasks.test {
     // The tests resolve installed runtimes, fixture locks and component overrides when they run.
@@ -607,6 +648,7 @@ tasks.test {
     displayTests.forEach { filter.excludeTestsMatching(it) }
     // Frame times mean nothing beside other tests. `regionFrames` measures them afterwards.
     filter.excludeTestsMatching("*RealRegionTest")
+    providers.gradleProperty("testPart").orNull?.let { selectPart(it) }
     // Screenshot tests paint the screens' panels with no window, so they need no display.
     systemProperty("java.awt.headless", "true")
     jvmArgs(

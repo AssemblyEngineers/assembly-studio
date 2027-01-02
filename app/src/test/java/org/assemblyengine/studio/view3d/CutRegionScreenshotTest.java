@@ -43,7 +43,7 @@ class CutRegionScreenshotTest {
       pane[0].moveTo(new Camera(14, 3, 8, Math.toRadians(215), Math.toRadians(35), 26));
     });
     try {
-      View3dPaneTest.awaitFrame(pane[0]);
+      View3dPaneTest.awaitCurrentSceneFrame(pane[0]);
       var none = shoot(pane[0], "cut-region-none-" + theme.id());
       assertTower(pane[0], scene, NEAR_TOWER_TOP, true);
       assertTower(pane[0], scene, FAR_TOWER_TOP, true);
@@ -84,11 +84,9 @@ class CutRegionScreenshotTest {
           crop(height, FAR_TOWER), crop(wide, FAR_TOWER), "a height is a region open on x and z");
 
       // The section takes the side of the scene nearest the camera, from z 9 on.
-      // Clearing the cut draws a frame of its own, which must not be taken for the section's.
       cut(pane[0], null);
-      long frames = pane[0].framesDrawn();
       SwingUtilities.invokeAndWait(() -> pane[0].cutSection());
-      View3dPaneTest.awaitFrames(pane[0], frames + 1);
+      View3dPaneTest.awaitCurrentSceneFrame(pane[0]);
       var section = shoot(pane[0], "cut-region-section-" + theme.id());
       assertTrue(pane[0].cutRegion().aboveLevel().isEmpty(), "a section is no cutaway height");
       assertNotEquals(at(none, RED_CUBE), at(section, RED_CUBE), "the red cube was on that side");
@@ -116,10 +114,10 @@ class CutRegionScreenshotTest {
     }
   }
 
+  // Waits for the frame with this cut. Counting frames would take a late frame of the cut before.
   private static void cut(View3dPane pane, CutRegion region) throws Exception {
-    long frames = pane.framesDrawn();
     SwingUtilities.invokeAndWait(() -> pane.cutRegion(region));
-    View3dPaneTest.awaitFrames(pane, frames + 1);
+    View3dPaneTest.awaitCurrentSceneFrame(pane);
   }
 
   private static BufferedImage shoot(View3dPane pane, String name) throws Exception {
