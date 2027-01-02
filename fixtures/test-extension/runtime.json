@@ -2,20 +2,20 @@
   "jdk_feature": "25",
   "launcher_sha256": "5324404718ce50641f03b18bb7bbde4318762d0d772c49b927c1f9b9d628bbe5",
   "runtime_sha256": {
-    "authoring-api.jar": "97ee9a7d0e44b951da92a0ae072b7019d1a89cfc712264d4fb6cf85590840fa1",
-    "authoring.jar": "e320159e066c94802e8f6b3527fcb40fd0a0804fc5e03d922c21280657961e98",
+    "authoring-api.jar": "023d7f9e6375f844c57a77ad467ec38b392b8bfb97ea69be53ecd74b395c782f",
+    "authoring.jar": "78967d4396fa3dfb8d115ae16106025467170d73d08b035fa2f3becd88943d92",
     "canonical-json.jar": "3779dbe16dcd364e83c23cccb58f2d52ce21855fc6a3489ebeadd5528b6c09d1",
-    "cli.jar": "8a82cf91d0965353c4e86ecded806f12c34c7e902edef3c2570b52f72907fb1b",
-    "engine.jar": "eec4be8b27ca409b4742270a321608639801c005fe0d6141fdddaedf046987e7",
-    "extension-api.jar": "e046aa768086562566c8aca690f317032e96b032d6a6725d627aaf87ef2c4bd8",
+    "cli.jar": "fcfa35e6f9186caa281f41fe4094bd0cea1ee138805af0aa10a591e479ae0a89",
+    "engine.jar": "4d599e38a26536b74dd86011201ff35791165a5bc606f59b01a1f1acac998701",
+    "extension-api.jar": "a34555a1800dfd21e53946430c974b37938727c1ed2d55cbe706e2a6e7e83b4c",
     "logging.jar": "8bfd76b8394b69454b43384562f81bd84709bb883a61fbedcfac27f78717bcf5",
     "lsp.jar": "3f1a80960023cd95499a2ff77417f9d8a2d4ac16027adc85e128ea72b728fe1f",
     "picocli-4.7.7.jar": "f86e30fffd10d2b13b8caa8d4b237a7ee61f2ffccf5b1941de718b765d235bf8",
     "serve.jar": "f86920ed6dd21f7c8cca2eb44597643e4e786f9a90d6f4ab04aaa45555be1f87",
     "slf4j-api-2.0.20.jar": "7e1446499b359675d8aabe6af2de86b85e72ae8a2a932c0b40d0e5ba57097439",
     "sync-protocol.jar": "6fd1d0315b4b9d21bf5eea0a92febc731cb26a7edd24d9aee8d7a664f5bdf6a1",
-    "workspace.jar": "dd3ff0eeb17860fa209ec1fb1310ce4b48aa855df2b5de9af6cf3995c262b28c",
+    "workspace.jar": "acf1573bd3010c43f4da88143bdf853f6001bb567df57e61ad957865df6b6934",
     "world.jar": "0560da1f0dcf5972a49227ffb05f21cb23b8ef6484aee0df3a587d7b553c3719"
   },
-  "source_revision": "9bbe60a47ead08a2da227aec78a77f64b63be999"
+  "source_revision": "f8d49c1d3e78d0ef5559b315f5ba276ad7aa51e2"
 }
