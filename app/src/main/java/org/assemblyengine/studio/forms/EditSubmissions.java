@@ -49,7 +49,8 @@ final class EditSubmissions {
 
     void staged(MemberInputs.Edit edit, Member member, boolean structural);
 
-    /// The edit leaves a list that cannot be saved yet, or back at what the draft started from.
+    /// The edit leaves a list that cannot be saved yet, or back at what the draft started from, or
+    /// it adds or removes a row of an open draft and is about to be sent.
     void held(MemberInputs.Edit edit, Member member, boolean structural);
 
     void accepted(Accepted accepted);
@@ -239,7 +240,12 @@ final class EditSubmissions {
         boolean list = MemberCollections.isList(edit.value());
         // The draft keeps what was entered, so a refusal loses none of it and the next edit builds
         // on it.
-        if (draft != null && list) values.startDraft(draft.showing(edit.value()));
+        if (draft != null && list) {
+          // Rows are added and removed on screen now, not when the save succeeds. A later edit
+          // names its row by the place on screen, which has to be the draft's also after a refusal.
+          if (structural && edit.text() == null && edit.kit() == null) outcome.held(edit, m, true);
+          else values.startDraft(draft.showing(edit.value()));
+        }
         // Saving a drafted list also takes away its note and its Cancel button.
         send(m, edit, structural || draft != null && list);
       }

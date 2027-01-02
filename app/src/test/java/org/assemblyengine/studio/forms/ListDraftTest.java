@@ -248,6 +248,43 @@ class ListDraftTest {
   }
 
   @Test
+  void anEditAfterARefusedRemovalChangesTheRowItShows() throws Exception {
+    onEdt(() -> {
+      var written = rows(row("block", "minecraft:stone"), row("block", "minecraft:dirt"));
+      var form = open(null, list("extra", List.of(BLOCK), written));
+      press(form, "add-extra");
+      answer = new MemberForm.Submission(false, null);
+      type(form, "field-extra-2-block", "Oak Planks");
+      press(form, "remove-extra-0");
+      assertEquals("minecraft:dirt", find(form, "field-extra-0-block", JTextField.class).getText());
+      assertEquals("Oak Planks", find(form, "field-extra-1-block", JTextField.class).getText());
+      assertNull(find(form, "field-extra-2-block", JTextField.class));
+      assertEquals("Not saved yet.", note(form, "extra"));
+      answer = MemberForm.Submission.APPLIED;
+      type(form, "field-extra-1-block", "minecraft:oak_planks");
+      assertEquals(
+          Optional.of(rows(row("block", "minecraft:dirt"), row("block", "minecraft:oak_planks"))),
+          edits.getLast());
+      assertNull(note(form, "extra"));
+    });
+  }
+
+  @Test
+  void aRefusedRowIsShownAndNotAddedTwice() throws Exception {
+    onEdt(() -> {
+      var form = open(null, list("extra", List.of(NOTE), null));
+      choose(form, "Extra");
+      answer = new MemberForm.Submission(false, null);
+      press(form, "add-extra");
+      assertEquals(Optional.of(rows(Map.of())), edits.getLast());
+      assertNotNull(find(form, "remove-extra-0", AbstractButton.class));
+      press(form, "add-extra");
+      assertEquals(Optional.of(rows(Map.of(), Map.of())), edits.getLast());
+      assertNotNull(find(form, "remove-extra-1", AbstractButton.class));
+    });
+  }
+
+  @Test
   void twoUnfinishedListsSurviveANewerRead() throws Exception {
     onEdt(() -> {
       var extra = list("extra", List.of(BLOCK), rows(row("block", "minecraft:stone")));

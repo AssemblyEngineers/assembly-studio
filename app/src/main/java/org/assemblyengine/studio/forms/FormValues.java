@@ -135,7 +135,7 @@ final class FormValues {
   }
 
   /// Opens a draft, replaces the setting's own, or carries one over from the form this one
-  /// replaces. An empty draft of another setting closes, since nothing in it would be lost.
+  /// replaces. A draft of another setting closes if it holds no value yet.
   void startDraft(SettingDraft next) {
     if (!isDraft(next.member())) drafts.values().removeIf(SettingDraft::untouched);
     drafts.put(next.member().name(), next);
