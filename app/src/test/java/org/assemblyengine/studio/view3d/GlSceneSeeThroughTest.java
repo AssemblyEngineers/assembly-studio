@@ -386,7 +386,7 @@ class GlSceneSeeThroughTest {
   private static BufferedImage whole(
       LinkedBlockingQueue<RenderThread.Frame> frames, List<Box> element)
       throws InterruptedException {
-    long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+    long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(View3dPaneTest.WAIT_MILLIS);
     while (System.nanoTime() < deadline) {
       var frame = frames.poll(100, TimeUnit.MILLISECONDS);
       if (frame != null

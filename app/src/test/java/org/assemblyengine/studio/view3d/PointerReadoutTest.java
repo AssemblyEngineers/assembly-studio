@@ -559,7 +559,9 @@ class PointerReadoutTest {
       View3dPaneTest.awaitCurrentSceneFrame(pane[0]);
       SwingUtilities.invokeAndWait(() -> move(pane[0], MouseEvent.MOUSE_MOVED, 400, 260));
       // The first pick is running and has not answered. The event thread is not waiting on it.
-      assertTrue(started.tryAcquire(5, java.util.concurrent.TimeUnit.SECONDS));
+      assertTrue(
+          started.tryAcquire(
+              View3dPaneTest.WAIT_MILLIS, java.util.concurrent.TimeUnit.MILLISECONDS));
       assertEquals(List.of("studio-pointer-pick"), threads);
       SwingUtilities.invokeAndWait(() -> {
         assertTrue(pane[0].pointedCell().isEmpty());
@@ -568,7 +570,9 @@ class PointerReadoutTest {
       });
       release.release();
       // The second pick starts once the pointer has rested again, after the first gave up.
-      assertTrue(started.tryAcquire(5, java.util.concurrent.TimeUnit.SECONDS));
+      assertTrue(
+          started.tryAcquire(
+              View3dPaneTest.WAIT_MILLIS, java.util.concurrent.TimeUnit.MILLISECONDS));
       assertEquals(List.of(true), cancels, "the first pick was told to stop");
       SwingUtilities.invokeAndWait(() -> {});
       SwingUtilities.invokeAndWait(
@@ -617,12 +621,16 @@ class PointerReadoutTest {
     try {
       View3dPaneTest.awaitCurrentSceneFrame(pane[0]);
       SwingUtilities.invokeAndWait(() -> move(pane[0], MouseEvent.MOUSE_MOVED, 400, 260));
-      assertTrue(started.tryAcquire(5, java.util.concurrent.TimeUnit.SECONDS));
+      assertTrue(
+          started.tryAcquire(
+              View3dPaneTest.WAIT_MILLIS, java.util.concurrent.TimeUnit.MILLISECONDS));
       assertFalse(onEventThread.get(), "the pick is a worker's");
       SwingUtilities.invokeAndWait(() -> pane[0].pan(40, 0));
       release.release();
       // The view asks again for where the camera now is, which starts once the first gave up.
-      assertTrue(started.tryAcquire(5, java.util.concurrent.TimeUnit.SECONDS));
+      assertTrue(
+          started.tryAcquire(
+              View3dPaneTest.WAIT_MILLIS, java.util.concurrent.TimeUnit.MILLISECONDS));
       assertEquals(List.of(true), cancels);
       SwingUtilities.invokeAndWait(() -> {});
       SwingUtilities.invokeAndWait(

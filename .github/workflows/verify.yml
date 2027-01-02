@@ -17,14 +17,13 @@ permissions:
 jobs:
   java:
     uses: AssemblyEngineers/.github/.github/workflows/java-ci.yml@e7749504bd4fdaf5253a4b983bb0f99112a6fe3e
-  headless:
-    name: Headless (${{ matrix.part }}/3)
-    strategy:
-      fail-fast: false
-      matrix:
-        part: [1, 2, 3]
+  # Built once and kept under a key that names every pin, so only a change of a pin builds again.
+  headless-inputs:
+    name: Headless inputs
     runs-on: macos-15
-    timeout-minutes: 80
+    timeout-minutes: 30
+    outputs:
+      key: ${{ steps.inputs.outputs.cache-primary-key }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -40,7 +39,7 @@ jobs:
         id: earthworks
         with:
           repository: AssemblyEngineers/assembly-earthworks
-          ref: b5261c85d10b668be15f75c50d8b364873f68121
+          ref: 36ae0e113084280a30b4f47922583ed8e9e260a3
           path: assembly-earthworks
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -54,10 +53,10 @@ jobs:
         id: installer
         with:
           repository: AssemblyEngineers/assembly-studio
-          ref: '7300f7974394fc252f6b57dd9d38bf5e4415302c'
+          ref: '955228ff4b4622bcd0fbe687acabc3b75975df1e'
           path: earthworks-installer
           persist-credentials: false
-      - name: Restore the pinned runtimes and public fixtures
+      - name: Look for the pinned runtimes and public fixtures
         id: inputs
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -67,6 +66,7 @@ jobs:
             assembly-earthworks/build/fixture
             assembly-urban-infrastructure/build/fixture
           key: headless-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.earthworks.outputs.commit }}-${{ steps.infrastructure.outputs.commit }}-${{ steps.installer.outputs.commit }}-${{ hashFiles('assembly-studio/tools/engine-runtime/*') }}
+          lookup-only: true
       - name: Build the pinned Engines and the two sites
         if: steps.inputs.outputs.cache-hit != 'true'
         shell: bash
@@ -98,9 +98,9 @@ jobs:
             test -x "$runtime/ae"
             (cd "$project" && AE_RUNTIME="$runtime" ./gradlew fixtureSite --max-workers=4)
           done
-      - name: Save the pinned inputs
-        if: matrix.part == 1 && steps.inputs.outputs.cache-hit != 'true' && github.ref_name == github.event.repository.default_branch
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      - name: Keep the pinned runtimes and public fixtures
+        if: steps.inputs.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.config/assembly-studio/runtimes
@@ -108,6 +108,35 @@ jobs:
             assembly-earthworks/build/fixture
             assembly-urban-infrastructure/build/fixture
           key: ${{ steps.inputs.outputs.cache-primary-key }}
+  headless:
+    name: Headless (${{ matrix.part }}/5)
+    needs: headless-inputs
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4, 5]
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: assembly-studio
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '25'
+          cache: gradle
+      - name: Restore the pinned runtimes and public fixtures
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.config/assembly-studio/runtimes
+            ~/.config/assembly-studio/test-runtimes
+            assembly-earthworks/build/fixture
+            assembly-urban-infrastructure/build/fixture
+          key: ${{ needs.headless-inputs.outputs.key }}
+          fail-on-cache-miss: true
       - name: Run the headless suite
         working-directory: assembly-studio
         shell: bash
@@ -126,7 +155,7 @@ jobs:
             test -f "$fixture/site.ae"
             test -f "$fixture/ae.lock"
           done
-          ./gradlew :app:test -PtestPart="$PART/3" -PrealTerrain=absent -PtestForks=4 --max-workers=4
+          ./gradlew :app:test -PtestPart="$PART/5" -PrealTerrain=absent -PtestForks=4 --max-workers=4
       - name: Keep the test reports
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9

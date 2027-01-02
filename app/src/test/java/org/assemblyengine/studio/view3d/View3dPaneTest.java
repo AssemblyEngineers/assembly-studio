@@ -82,7 +82,9 @@ import org.junit.jupiter.params.provider.EnumSource;
 /// The pane with a real render thread. These need an accelerated OpenGL context, which the macOS
 /// test JVM gets with no window and no display session; where it cannot, they skip and say why.
 public class View3dPaneTest {
-  static final long WAIT_MILLIS = 15_000;
+  // Only bounds a wait for something that must happen. Drawing in software on a busy machine takes
+  // many times as long as on graphics hardware.
+  static final long WAIT_MILLIS = 60_000;
   private static final Path OUT =
       Path.of(System.getProperty("studio.screenshots", "build/screenshots"));
   @TempDir Path temp;
