@@ -28,6 +28,52 @@ import org.junit.jupiter.api.Timeout;
 @Timeout(60)
 class CompletionWindowTest {
   @Test
+  void enterAfterACompleteWordClosesTheListAndStartsANewLine() throws Exception {
+    var frame =
+        onEdt(() -> {
+          StudioTheme.install(Theme.DARK);
+          return new JFrame("Completion");
+        });
+    var editor =
+        onEdt(() -> new AeEditor(Path.of("notes.ae"), "", new UnavailableLanguageServer()));
+    var choice = new LanguageServer.Completion("true", "boolean", "", "");
+    try {
+      SwingUtilities.invokeAndWait(() -> {
+        editor.useLiveCompletion(
+            () -> {
+              if (editor.area().getText().equals("true")) editor.showCompletions(choices(choice));
+            },
+            () -> {});
+        frame.add(editor.component());
+        frame.setSize(820, 540);
+        frame.setVisible(true);
+        editor.area().requestFocusInWindow();
+      });
+      awaitState(editor.area()::isFocusOwner, "editor focus");
+      SwingUtilities.invokeAndWait(() -> {
+        var area = editor.area();
+        for (char letter : "true".toCharArray()) {
+          var key = new KeyEvent(area, KeyEvent.KEY_TYPED, 0, 0, KeyEvent.VK_UNDEFINED, letter);
+          KeyboardFocusManager.getCurrentKeyboardFocusManager().redispatchEvent(area, key);
+        }
+      });
+      awaitState(() -> popup() != null, "the complete word in the list");
+      SwingUtilities.invokeAndWait(() -> {
+        var area = editor.area();
+        var key = new KeyEvent(area, KeyEvent.KEY_PRESSED, 0, 0, KeyEvent.VK_ENTER, '\n');
+        KeyboardFocusManager.getCurrentKeyboardFocusManager().redispatchEvent(area, key);
+      });
+      awaitState(() -> popup() == null, "the list closing");
+      assertEquals("true\n", onEdt(editor.area()::getText));
+    } finally {
+      SwingUtilities.invokeAndWait(() -> {
+        editor.dispose();
+        frame.dispose();
+      });
+    }
+  }
+
+  @Test
   void typingPastAVisibleListKeepsTheNextRequestAndLockingClosesTheList() throws Exception {
     var frame =
         onEdt(() -> {

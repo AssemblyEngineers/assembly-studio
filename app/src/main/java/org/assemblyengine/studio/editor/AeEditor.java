@@ -31,6 +31,7 @@ import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.ui.Html;
 import org.fife.ui.autocomplete.AutoCompletion;
 import org.fife.ui.autocomplete.AutoCompletionEvent;
+import org.fife.ui.autocomplete.Completion;
 import org.fife.ui.autocomplete.DescWindowVisibility;
 import org.fife.ui.rsyntaxtextarea.AbstractTokenMakerFactory;
 import org.fife.ui.rsyntaxtextarea.RSyntaxDocument;
@@ -443,7 +444,19 @@ public final class AeEditor {
 
   private void installCompletion() {
     var provider = new AeCompletionProvider(server(), file);
-    var completion = new AutoCompletion(provider);
+    var completion =
+        new AutoCompletion(provider) {
+          @Override
+          protected void insertCompletion(Completion choice, boolean parameterList) {
+            if (area.entering()
+                && choice.getReplacementText().equals(provider.getAlreadyEnteredText(area))) {
+              dismissCompletions();
+              area.insertLineBreak();
+              return;
+            }
+            super.insertCompletion(choice, parameterList);
+          }
+        };
     completionProvider = provider;
     this.completion = completion;
     completion.setDescWindowVisibility(DescWindowVisibility.ALWAYS);
