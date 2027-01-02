@@ -71,9 +71,10 @@ place of em and en dashes.
 
 ## Printing and logging
 
-Studio's own code never uses `System.out`, `System.err`, `IO.println` or `printStackTrace()`. The
-`strayPrinting` check refuses them everywhere but in `StudioLog`. Tell the person in the window what
-they can act on, and log the rest through SLF4J. Logging never changes what Studio does.
+Studio's own code never uses `System.out`, `System.err`, `IO.println`, `printStackTrace()` or
+`Thread.dumpStack()`. The `strayPrinting` check refuses them everywhere but in `StudioLog`. Tell the
+person in the window what they can act on, and log the rest through SLF4J. Logging never changes
+what Studio does.
 
 | Level | What to log |
 |---|---|
