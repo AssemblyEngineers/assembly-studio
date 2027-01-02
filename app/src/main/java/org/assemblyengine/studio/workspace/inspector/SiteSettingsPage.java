@@ -633,6 +633,7 @@ final class SiteSettingsPage extends StudioPanel {
         Consumer<MemberForm.Submission> done) {
       var reply = binding;
       var declarations = group.members();
+      var presentations = MemberPresentation.from(group);
       var label =
           MemberNames.label(
               member,
@@ -648,7 +649,7 @@ final class SiteSettingsPage extends StudioPanel {
               label,
               address,
               reply.source(),
-              () -> MemberPrint.print(client(), request, declarations),
+              () -> MemberPrint.print(client(), request, declarations, presentations),
               reprint(
                   Map.of(member, shown(member)),
                   label,
@@ -657,7 +658,8 @@ final class SiteSettingsPage extends StudioPanel {
                           client(),
                           new WorkspaceClient.PrintRequest(
                               target, member, value, Optional.of(snapshot)),
-                          now.members())));
+                          now.members(),
+                          MemberPresentation.from(now))));
       edit.accept(
           new Edit(
               print,

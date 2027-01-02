@@ -389,6 +389,9 @@ final class InspectorEdits {
     var cause = unwrap(failure);
     if (cause instanceof WaitingPrint.Refused)
       return new Failure(Objects.requireNonNull(cause.getMessage()));
+    if (cause instanceof MalformedId malformed)
+      return new Failure(
+          label + " wasn’t saved. " + malformed.sentence(), diagnostic(malformed.refusal()), null);
     return cause instanceof ServeError.ContentModified
         ? changedDesign(label)
         : new Failure(

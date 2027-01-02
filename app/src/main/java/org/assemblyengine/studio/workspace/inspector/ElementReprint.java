@@ -6,6 +6,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.function.Function;
 import java.util.function.Supplier;
 import javax.swing.SwingUtilities;
+import org.assemblyengine.studio.forms.MemberPresentation;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.serve.Member;
 import org.assemblyengine.studio.serve.MemberValue;
@@ -66,7 +67,7 @@ record ElementReprint(
     if (reason == null) reason = selection.printUnavailable(member, value.isEmpty());
     if (reason != null) return WaitingPrint.refused(reason);
     var request = new PrintRequest(target, member, value, Optional.of(reply.retained().snapshot()));
-    return MemberPrint.print(workspace, request, reply.members());
+    return MemberPrint.print(workspace, request, reply.members(), MemberPresentation.from(reply));
   }
 
   private Optional<Member> named(WorkspaceClient.Members members) {

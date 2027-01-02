@@ -200,7 +200,12 @@ final class ElementEdits {
             label,
             act + " " + label,
             null,
-            () -> MemberPrint.print(client(), request, selected.members().members())),
+            () ->
+                MemberPrint.print(
+                    client(),
+                    request,
+                    selected.members().members(),
+                    MemberPresentation.from(selected.members()))),
         previewSaving,
         failure -> {
           if (failure == null) memberWritten(selected.members(), member, value);
@@ -260,7 +265,9 @@ final class ElementEdits {
             label,
             List.of(owner, member),
             binding.source(),
-            () -> MemberPrint.print(client(), request, reply.members()),
+            () ->
+                MemberPrint.print(
+                    client(), request, reply.members(), MemberPresentation.from(reply)),
             new ElementReprint(lsp, client(), access, selected, member, shown, value, label));
     edit(
         notice,

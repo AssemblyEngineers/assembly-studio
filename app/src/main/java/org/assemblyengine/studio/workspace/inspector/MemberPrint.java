@@ -2,6 +2,7 @@ package org.assemblyengine.studio.workspace.inspector;
 
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
+import org.assemblyengine.studio.forms.MemberPresentation;
 import org.assemblyengine.studio.serve.Member;
 import org.assemblyengine.studio.serve.WorkspaceClient;
 import org.assemblyengine.studio.serve.WorkspaceClient.PrintRequest;
@@ -15,7 +16,32 @@ final class MemberPrint {
   /// so a single-edit block that encloses it is rewritten to replace only that value, and the
   /// transaction never has to touch siblings. Any other reply is returned as the engine gave it.
   /// Cancelling the returned future cancels the engine's print.
+  ///
+  /// @param presentations how the declarations are labeled, to name what the engine refused
   static CompletableFuture<WorkspaceClient.PrintResult> print(
+      WorkspaceClient workspace,
+      PrintRequest request,
+      List<Member> declarations,
+      MemberPresentation.Provider presentations) {
+    var print = print(workspace, request, declarations);
+    var sentence =
+        declarations.stream()
+            .filter(member -> member.name().equals(request.member()))
+            .findFirst()
+            .flatMap(member ->
+                request.value().map(value -> MalformedId.in(value, member, presentations)))
+            .orElse(null);
+    if (sentence == null) return print;
+    var explained =
+        print.exceptionallyCompose(
+            failure -> CompletableFuture.failedFuture(MalformedId.explain(failure, sentence)));
+    explained.whenComplete((result, failure) -> {
+      if (explained.isCancelled()) print.cancel(false);
+    });
+    return explained;
+  }
+
+  private static CompletableFuture<WorkspaceClient.PrintResult> print(
       WorkspaceClient workspace, PrintRequest request, List<Member> declarations) {
     var written =
         declarations.stream()
