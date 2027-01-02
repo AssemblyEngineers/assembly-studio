@@ -2305,7 +2305,8 @@ public final class MemberForm extends StudioPanel {
   private void inputChanged(Member member, @Nullable Component field) {
     if (rendering && submissions.submits(field)) return;
     if (!rendering) cancelInheritedSettingFocus();
-    if (field == null || !submissions.submits(field)) write.edited(member.name());
+    if ((field == null || !submissions.submits(field)) && !submissions.keepsSave(member))
+      write.edited(member.name());
     inputChanged.run();
   }
 

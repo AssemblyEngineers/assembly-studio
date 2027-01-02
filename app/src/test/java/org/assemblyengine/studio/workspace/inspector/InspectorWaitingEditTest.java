@@ -362,6 +362,79 @@ class InspectorWaitingEditTest {
     }
   }
 
+  @Test
+  void anotherRowIsRefusedAloudWhileTheFirstWaitsForTheCheck(@TempDir Path site) throws Exception {
+    var fixture = openList(site);
+    try {
+      edt(() -> {
+        fixture.startCheck();
+        fixture.type("extras-0-block", "minecraft:sand");
+        fixture.type("extras-1-block", "minecraft:gravel");
+        assertTrue(fixture.shows("Extras wasn’t updated because another edit is still saving."));
+        assertEquals("minecraft:gravel", fixture.field("extras-1-block").getText());
+      });
+      finishCheck(fixture);
+      edt(() -> {
+        assertEquals(1, fixture.prints.size(), fixture::told);
+        assertEquals(rows("minecraft:sand", "minecraft:dirt"), value(fixture.prints.getFirst()));
+      });
+      answerAndWrite(fixture, "sand");
+      assertEquals("sand\n", Files.readString(site.resolve(PATH)));
+    } finally {
+      fixture.close();
+    }
+  }
+
+  @Test
+  void anotherRowIsRefusedAloudWhileTheFirstIsPrintedAndWritten(@TempDir Path site)
+      throws Exception {
+    var fixture = openList(site);
+    try {
+      edt(() -> {
+        fixture.type("extras-0-block", "minecraft:sand");
+        fixture.type("extras-1-block", "minecraft:gravel");
+        assertTrue(fixture.shows("Extras wasn’t updated because another edit is still saving."));
+      });
+      edt(() -> fixture.answer("sand"));
+      settle();
+      edt(() -> {
+        assertNotNull(fixture.write, fixture::told);
+        fixture.type("extras-1-block", "minecraft:clay");
+        assertTrue(fixture.shows("Extras wasn’t updated because another edit is still saving."));
+        fixture.write();
+      });
+      settle();
+      edt(() -> {
+        assertEquals(1, fixture.prints.size(), fixture::told);
+        assertEquals(rows("minecraft:sand", "minecraft:dirt"), value(fixture.prints.getFirst()));
+      });
+      assertEquals("sand\n", Files.readString(site.resolve(PATH)));
+    } finally {
+      fixture.close();
+    }
+  }
+
+  @Test
+  void aNewerValueOfTheSameRowReplacesTheOneStillWaiting(@TempDir Path site) throws Exception {
+    var fixture = openList(site);
+    try {
+      edt(() -> {
+        fixture.startCheck();
+        fixture.type("extras-0-block", "minecraft:sand");
+        fixture.type("extras-0-block", "minecraft:gravel");
+      });
+      finishCheck(fixture);
+      edt(() -> fixture.answer("sand"));
+      settle();
+      edt(() -> {
+        assertEquals(2, fixture.prints.size(), fixture::told);
+        assertEquals(rows("minecraft:gravel", "minecraft:dirt"), value(fixture.prints.getLast()));
+      });
+    } finally {
+      fixture.close();
+    }
+  }
+
   /// Saves the choice of truss, so there is an earlier success for a refusal to contradict.
   private static void saveChoice(Fixture fixture) throws Exception {
     edt(() -> fixture.choose("truss"));
@@ -412,6 +485,27 @@ class InspectorWaitingEditTest {
     return ExtensionUiFixture.edt(() -> new Fixture(site, false));
   }
 
+  /// An element that also has a written list of two rows.
+  private static Fixture openList(Path site) throws Exception {
+    var fixture = open(site);
+    edt(() -> {
+      fixture.listed = true;
+      fixture.publish();
+    });
+    settle();
+    edt(() -> {
+      // A new check makes the Inspector read the members again.
+      fixture.startCheck();
+      fixture.finishCheck();
+    });
+    settle();
+    return fixture;
+  }
+
+  private static List<Map<String, Object>> rows(String first, String second) {
+    return List.of(Map.of("block", first), Map.of("block", second));
+  }
+
   private static Fixture openSiteSettings(Path site) throws Exception {
     Files.writeString(site.resolve(PATH), "1\n");
     var fixture = ExtensionUiFixture.edt(() -> new Fixture(site, true));
@@ -459,6 +553,7 @@ class InspectorWaitingEditTest {
     List<Element> elements = List.of(element("deck", 0), element("ramp", 2));
     long rise = 1;
     long interval = 3;
+    boolean listed;
     String type = "piers";
     long connection = 1;
     boolean checking;
@@ -654,10 +749,24 @@ class InspectorWaitingEditTest {
           "element",
           Map.of("name", name, "kind", "platform", "component", "example"),
           "members",
-          List.of(
-              member("rise", "INTEGER", null, rise),
-              member("block", "RESOURCE_ID", null, "minecraft:stone"),
-              member("type", "CHOICE", List.of("piers", "truss", "arch"), type)));
+          elementMembers());
+    }
+
+    private List<Map<String, Object>> elementMembers() {
+      var members = new ArrayList<Map<String, Object>>();
+      members.add(member("rise", "INTEGER", null, rise));
+      members.add(member("block", "RESOURCE_ID", null, "minecraft:stone"));
+      members.add(member("type", "CHOICE", List.of("piers", "truss", "arch"), type));
+      if (listed) {
+        var field = new LinkedHashMap<String, Object>();
+        field.put("name", "block");
+        field.put("type", "RESOURCE_ID");
+        field.put("words", null);
+        var extras = member("extras", "RECORDS", null, rows("minecraft:stone", "minecraft:dirt"));
+        extras.put("fields", List.of(field));
+        members.add(extras);
+      }
+      return members;
     }
 
     private Map<String, Object> settings() {

@@ -13,6 +13,7 @@ import java.util.function.Supplier;
 import javax.swing.JComponent;
 import javax.swing.JTextField;
 import org.assemblyengine.studio.serve.Member;
+import org.assemblyengine.studio.serve.MemberType;
 import org.assemblyengine.studio.serve.MemberValue;
 import org.assemblyengine.studio.shapes.ElementShapes.ShapeId;
 import org.assemblyengine.studio.ui.kit.DescribedMenu;
@@ -29,6 +30,10 @@ import org.jspecify.annotations.Nullable;
 /// the host is called. An answer that arrives after [#close] still ends the write, clears the
 /// controls' pending state, tells the host about an applied unchecked level and settles the edit;
 /// it changes nothing else.
+///
+/// Rows, points, coordinates and properties are parts of one setting, and an edit of a part is
+/// built on what the design has. While a save of the setting is on its way, another part's edit
+/// would either drop that change or be dropped itself, so it is refused aloud.
 ///
 /// A save that waited for a design check and was then not made leaves typed text in its field, so
 /// the person can send it again, and puts every other control back to the design's value.
@@ -74,6 +79,7 @@ final class EditSubmissions {
       @Nullable String text) {}
 
   private enum Decision {
+    BUSY,
     DECLINED,
     STAGED,
     HELD,
@@ -220,7 +226,8 @@ final class EditSubmissions {
   }
 
   void submit(Member m, MemberInputs.Edit edit, boolean structural) {
-    switch (decide(m, edit.value())) {
+    switch (decide(m, edit)) {
+      case BUSY -> refuseBusy(m, edit);
       case DECLINED -> {
         var number = numberOf(edit.text());
         if (number != null) number.submissionDeclined();
@@ -267,14 +274,55 @@ final class EditSubmissions {
     kept.remove(member);
   }
 
-  private Decision decide(Member m, @Nullable MemberValue next) {
-    if (!outcome.accepting(m, next) || write.pending() && !outcome.queues())
-      return Decision.DECLINED;
+  private Decision decide(Member m, MemberInputs.Edit edit) {
+    var next = edit.value();
+    if (!outcome.accepting(m, next)) return Decision.DECLINED;
+    if (losesAnEdit(m, edit)) return Decision.BUSY;
+    if (write.pending() && !outcome.queues()) return Decision.DECLINED;
     if (outcome.staging()) return Decision.STAGED;
     if (held(m, next)) return write.pending(m.name()) ? Decision.DECLINED : Decision.HELD;
     // A save still waiting will change the value, so going back to today's is an edit too.
     if (!write.pending(m.name()) && unchanged(m, next)) return Decision.UNCHANGED;
     return Decision.SENT;
+  }
+
+  /// Whether a setting is edited a row, point, coordinate or property at a time.
+  private static boolean inParts(Member member) {
+    return member.type() == MemberType.PROPERTIES || !FormValues.scalar(member.type());
+  }
+
+  /// Whether typing in the setting leaves its save in flight current. Another part's edit is
+  /// refused until that save ends, so typing it must not make the save out of date too.
+  boolean keepsSave(Member member) {
+    return inParts(member)
+        && write.pending(member.name())
+        && (!outcome.queues() || values.draft(member) == null);
+  }
+
+  private boolean losesAnEdit(Member m, MemberInputs.Edit edit) {
+    var next = edit.value();
+    // Taking a whole setting away is meant to replace what waits. Unsetting a property is not that.
+    if (!inParts(m) || next == null && !(edit.kit() instanceof BlockPropertyRows)) return false;
+    if (!outcome.queues()) return write.pending();
+    if (!write.pending(m.name())) return false;
+    // An open draft already has the earlier change, so only a row it would hold back is lost.
+    if (values.draft(m) != null) return held(m, next);
+    // The same field again replaces only its own change.
+    var earlier = submitted.get(m.name());
+    return edit.text() == null || earlier == null || earlier.field != edit.text();
+  }
+
+  private void refuseBusy(Member m, MemberInputs.Edit edit) {
+    var number = numberOf(edit.text());
+    if (number != null) number.submissionDeclined();
+    refuse(
+        edit,
+        null,
+        number,
+        values.p(m).label()
+            + " wasn’t updated because another edit is still saving. Try again when it finishes.");
+    // A choice has nothing typed to keep, so it goes back once the saves end.
+    if (edit.text() == null) reverting = true;
   }
 
   /// A row that was already incomplete in the design does not hold back an edit beside it.
