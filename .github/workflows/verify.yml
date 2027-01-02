@@ -17,6 +17,102 @@ permissions:
 jobs:
   java:
     uses: AssemblyEngineers/.github/.github/workflows/java-ci.yml@e7749504bd4fdaf5253a4b983bb0f99112a6fe3e
+  headless:
+    name: Headless (${{ matrix.part }}/3)
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3]
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: assembly-studio
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '25'
+          cache: gradle
+      # These releases generate site.ae fixtures for the legacy and conversion tests.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: AssemblyEngineers/assembly-earthworks
+          ref: b5261c85d10b668be15f75c50d8b364873f68121
+          path: assembly-earthworks
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: AssemblyEngineers/assembly-urban-infrastructure
+          ref: 2f9892563c6e4d1a6a29624b3710e78030bf858c
+          path: assembly-urban-infrastructure
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: AssemblyEngineers/assembly-studio
+          ref: '7300f7974394fc252f6b57dd9d38bf5e4415302c'
+          path: earthworks-installer
+          persist-credentials: false
+      - name: Restore the pinned runtimes and public fixtures
+        id: inputs
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.config/assembly-studio/runtimes
+            ~/.config/assembly-studio/test-runtimes
+            assembly-earthworks/build/fixture
+            assembly-urban-infrastructure/build/fixture
+          key: headless-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('assembly-studio/tools/engine-runtime/*', 'assembly-earthworks/gradle/engine-runtime.json', 'assembly-urban-infrastructure/gradle/engine-runtime.json') }}
+      - name: Build the pinned Engines and the two sites
+        if: steps.inputs.outputs.cache-hit != 'true'
+        shell: bash
+        env:
+          ORG_GRADLE_PROJECT_githubPackagesUsername: ${{ github.actor }}
+          ORG_GRADLE_PROJECT_githubPackagesPassword: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          git init -q assembly-engine
+          git -C assembly-engine remote add origin https://github.com/AssemblyEngineers/assembly-engine.git
+          for pin in assembly-studio/tools/engine-runtime/{runtime-revision,old-site-revision} earthworks-installer/tools/engine-runtime/runtime-revision; do
+            revision=$(cat "$pin")
+            [[ "$revision" =~ ^[0-9a-f]{40}$ ]]
+            git -C assembly-engine fetch --no-tags --depth=1 origin "$revision"
+          done
+          (cd assembly-studio && ./gradlew :app:installEngine :app:installOldSiteEngine --max-workers=4)
+          (cd earthworks-installer && ./gradlew :app:installEngine --max-workers=4)
+          for project in assembly-earthworks assembly-urban-infrastructure; do
+            revision=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["revision"])' "$project/gradle/engine-runtime.json")
+            runtime="$HOME/.config/assembly-studio/runtimes/$revision"
+            if [[ ! -x "$runtime/ae" ]]; then
+              runtime="$HOME/.config/assembly-studio/test-runtimes/$revision"
+            fi
+            test -x "$runtime/ae"
+            (cd "$project" && AE_RUNTIME="$runtime" ./gradlew fixtureSite --max-workers=4)
+          done
+      - name: Save the pinned inputs
+        if: matrix.part == 1 && steps.inputs.outputs.cache-hit != 'true' && github.ref_name == github.event.repository.default_branch
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: |
+            ~/.config/assembly-studio/runtimes
+            ~/.config/assembly-studio/test-runtimes
+            assembly-earthworks/build/fixture
+            assembly-urban-infrastructure/build/fixture
+          key: ${{ steps.inputs.outputs.cache-primary-key }}
+      - name: Run the headless suite
+        working-directory: assembly-studio
+        shell: bash
+        env:
+          PART: ${{ matrix.part }}
+          AE_WORLD_TESTS: 'true'
+        run: |
+          set -euo pipefail
+          test -x "$HOME/.config/assembly-studio/runtimes/$(cat tools/engine-runtime/runtime-revision)/ae"
+          test -x "$HOME/.config/assembly-studio/test-runtimes/$(cat tools/engine-runtime/old-site-revision)/ae"
+          test -f ../assembly-earthworks/build/fixture/site.ae
+          test -f ../assembly-urban-infrastructure/build/fixture/site.ae
+          ./gradlew :app:test -PtestPart="$PART/3" -PrealTerrain=absent -PtestForks=4 --max-workers=4
   directory-identity:
     name: Directory identity (${{ matrix.os }})
     strategy:
