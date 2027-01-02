@@ -41,6 +41,15 @@ class RepairLocationTest {
       related(FILE.toString(), position(3, 10), position(3, 27));
 
   @Test
+  void diagnosticDescriptionOmitsBothCapturedTexts() {
+    var related = new FindingPlace(Path.of("other.ae"), PRIMARY, "Other name", "Other text");
+    var details = new LanguageServer.Diagnostic.Evidence(1, "First name", List.of(related), SOURCE);
+    assertTrue(details.toString().contains("Other name"));
+    assertFalse(details.toString().contains("Other text"));
+    assertFalse(details.toString().contains(SOURCE));
+  }
+
+  @Test
   void aCheckedLocationBelongsToTheExactSourceItWasReadFrom() {
     var location =
         RepairLocation.checked(FILE, diagnostic(List.of(RELATED)), PRIMARY, SOURCE, null);

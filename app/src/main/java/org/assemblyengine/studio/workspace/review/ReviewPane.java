@@ -57,6 +57,8 @@ import org.assemblyengine.studio.diff.DiffView;
 import org.assemblyengine.studio.diff.TextDiff;
 import org.assemblyengine.studio.findings.Findings;
 import org.assemblyengine.studio.findings.Findings.Finding;
+import org.assemblyengine.studio.lsp.FindingPlace;
+import org.assemblyengine.studio.lsp.LanguageServer.Diagnostic;
 import org.assemblyengine.studio.proposal.Proposal;
 import org.assemblyengine.studio.proposal.Review;
 import org.assemblyengine.studio.proposal.SolverAcceptance.DesignText;
@@ -121,6 +123,8 @@ final class ReviewPane extends ToolWindow {
 
     /// A finding was activated: the editor opens its place.
     void findingActivated(Finding finding);
+
+    void relatedActivated(Diagnostic diagnostic, FindingPlace place);
 
     /// The reviewer chose what the 3D view shows.
     void viewChosen(ReviewView view);
@@ -339,6 +343,7 @@ final class ReviewPane extends ToolWindow {
     proposalFiles = new ProposalFiles(context);
     proposalFiles.addressSelected = change -> host.addressSelected(change);
     proposalFiles.findingActivated = host::findingActivated;
+    proposalFiles.relatedActivated = host::relatedActivated;
     setName("reviewPane");
     var gap = StudioTheme.px("space-6");
     var saveCopies =

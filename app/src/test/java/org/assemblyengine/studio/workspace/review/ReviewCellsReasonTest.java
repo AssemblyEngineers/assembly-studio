@@ -4,13 +4,16 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 
 import java.io.IOException;
+import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.TimeoutException;
 import org.assemblyengine.studio.findings.Findings;
 import org.assemblyengine.studio.json.Json;
+import org.assemblyengine.studio.lsp.FindingPlace;
 import org.assemblyengine.studio.lsp.LanguageContext;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.serve.ServeError;
@@ -207,6 +210,54 @@ class ReviewCellsReasonTest {
   }
 
   @Test
+  void aFindingSpanningBothSidesIsListedOnceInEitherOrder() {
+    var changed = "plots/east.ae";
+    var untouched = "plots/west.ae";
+    var alsoUntouched = "plots/north.ae";
+    var firstInside = duplicate(changed, place(untouched, true), place(alsoUntouched, true));
+    var firstOutside = duplicate(untouched, place(changed, true), place(changed, true));
+    var onlyInside = duplicate(changed, place(changed, true), place(untouched, false));
+    var onlyOutside = duplicate(untouched, place(alsoUntouched, true), place(changed, false));
+    var all = List.of(firstInside, onlyOutside, firstOutside, onlyInside);
+    var reviewed = ProposedFileCheck.reviewFindings(Set.of(changed), all);
+    assertEquals(List.of(firstInside, firstOutside, onlyInside), reviewed.inFiles());
+    assertEquals(2, reviewed.sharedStopping());
+    assertEquals(1, reviewed.outsideOnly());
+  }
+
+  private static FindingPlace place(String file, boolean confirmed) {
+    return new FindingPlace(
+        Path.of(file),
+        new LanguageServer.Diagnostic.SourceRange(0, 6, 11),
+        "Also named amber.",
+        null,
+        confirmed);
+  }
+
+  private static Findings.Finding duplicate(String file, FindingPlace... related) {
+    return Findings.fromDiagnostic(
+        new LanguageServer.Diagnostic(
+            file,
+            0,
+            6,
+            11,
+            1,
+            "AE2005",
+            "amber",
+            "duplicate_name",
+            "Name used twice.",
+            null,
+            "",
+            "",
+            null,
+            true,
+            null,
+            null,
+            null,
+            new LanguageServer.Diagnostic.Evidence(0, "First use.", List.of(related), null)));
+  }
+
+  @Test
   void findingsThatStopAPlanInOtherFilesAreCounted() {
     var changed = finding("plots/east.ae", "error");
     var broken = finding("plots/west.ae", "error");
@@ -217,16 +268,18 @@ class ReviewCellsReasonTest {
     var all = List.of(changed, broken, warned, alsoBroken, planOnly);
     assertEquals(
         3,
-        ProposedFileCheck.stoppingElsewhere(all, List.of(changed)),
+        ProposedFileCheck.reviewFindings(Set.of("plots/east.ae"), all).outsideOnly(),
         "two in other files, and one of the site with no place in a file");
-    assertEquals(0, ProposedFileCheck.stoppingElsewhere(List.of(changed), List.of(changed)));
-    assertEquals(4, ProposedFileCheck.stoppingElsewhere(all, List.of()));
+    assertEquals(
+        0,
+        ProposedFileCheck.reviewFindings(Set.of("plots/east.ae"), List.of(changed)).outsideOnly());
+    assertEquals(4, ProposedFileCheck.reviewFindings(Set.of(), all).outsideOnly());
   }
 
   @Test
   void aKitsErrorOutsideTheChangedFilesStopsNoPlan() {
     var kit = finding("data/kits/wall.aekit", "error");
-    assertEquals(0, ProposedFileCheck.stoppingElsewhere(List.of(kit), List.of()));
+    assertEquals(0, ProposedFileCheck.reviewFindings(Set.of(), List.of(kit)).outsideOnly());
   }
 
   private static Findings.Finding finding(String file, String severity) {

@@ -8,12 +8,14 @@ import java.awt.Rectangle;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.TreeSet;
+import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import javax.swing.BorderFactory;
 import javax.swing.Box;
@@ -33,10 +35,13 @@ import javax.swing.ToolTipManager;
 import org.assemblyengine.studio.actions.ActionContext;
 import org.assemblyengine.studio.actions.Actions;
 import org.assemblyengine.studio.actions.Availability;
+import org.assemblyengine.studio.contracts.SitePath;
 import org.assemblyengine.studio.diff.DiffView;
 import org.assemblyengine.studio.diff.TextDiff;
 import org.assemblyengine.studio.findings.Findings;
 import org.assemblyengine.studio.findings.Findings.Finding;
+import org.assemblyengine.studio.lsp.FindingPlace;
+import org.assemblyengine.studio.lsp.LanguageServer.Diagnostic;
 import org.assemblyengine.studio.proposal.Proposal;
 import org.assemblyengine.studio.proposal.Proposal.FileDecision;
 import org.assemblyengine.studio.proposal.Review;
@@ -56,6 +61,7 @@ import org.assemblyengine.studio.ui.WrapRow;
 import org.assemblyengine.studio.workspace.editor.DesignHistory;
 import org.assemblyengine.studio.workspace.findings.SeverityStyle;
 import org.assemblyengine.studio.workspace.inspector.FindingCopy;
+import org.assemblyengine.studio.workspace.review.ProposedFileCheck.ReviewFindings;
 import org.assemblyengine.studio.workspace.review.ProposedFileCheck.Standing;
 import org.assemblyengine.studio.workspace.review.ReviewDecisions.Finish;
 import org.assemblyengine.studio.workspace.review.ReviewDecisions.Presentation;
@@ -111,7 +117,6 @@ final class ProposalFiles extends StudioPanel {
   private final JPanel elsewhereRow;
   // Why the list is not the check of the files as they are now, when it is not.
   private final Prose standingNote = Prose.small("", "text-secondary");
-  private long stoppingElsewhere;
   private boolean known;
   // What keeping means while a finding stops a plan. Keep stays available: the files are the
   // builder's to keep, but it is no longer the step the pane recommends.
@@ -119,6 +124,7 @@ final class ProposalFiles extends StudioPanel {
   // The sentence and the decision under it.
   private final JPanel decision;
   Consumer<Finding> findingActivated = finding -> {};
+  BiConsumer<Diagnostic, FindingPlace> relatedActivated = (diagnostic, place) -> {};
   private final DefaultListModel<Review.FileDiff> rows = new DefaultListModel<>();
   private final JList<Review.FileDiff> list = new JList<>(rows);
 
@@ -660,8 +666,12 @@ final class ProposalFiles extends StudioPanel {
   static final String HELD_NOTE =
       "Findings are unavailable for this saved review. The engine checks the files in use.";
 
-  /// Lists what the check found in the changed files, each with its code, message and place, and
-  /// counts the findings that stop a plan in files the agent did not change: a change in one file
+  void setFindings(List<Finding> inFiles, long elsewhereStopping, Standing standing) {
+    setFindings(new ReviewFindings(inFiles, elsewhereStopping, 0), standing);
+  }
+
+  /// Lists what the check found in the changed files, each with its code, message and places, and
+  /// counts the findings that stop a plan in files the agent did not change. A change in one file
   /// can break another.
   ///
   /// While any finding here or there stops a plan, Keep changes is no longer the pane's main action
@@ -671,10 +681,7 @@ final class ProposalFiles extends StudioPanel {
   /// where Keep stands do not fall back to a clean review because a check is running or has
   /// stopped. Until the first check of a review is current, Keep is not the main action. A held
   /// review shows no findings and says they are left out.
-  ///
-  /// @param inFiles the findings in the changed files, from a current check
-  /// @param elsewhereStopping how many findings in other files stop a plan, from a current check
-  void setFindings(List<Finding> inFiles, long elsewhereStopping, Standing standing) {
+  void setFindings(ReviewFindings reviewed, Standing standing) {
     if (standing == Standing.STALE) {
       // Nothing known is thrown away and nothing unknown is claimed.
       standingNote.setText(STALE_NOTE);
@@ -684,11 +691,11 @@ final class ProposalFiles extends StudioPanel {
       return;
     }
     boolean held = standing == Standing.HELD;
-    var next = held ? List.<Finding>of() : inFiles;
-    stoppingElsewhere = held ? 0 : elsewhereStopping;
+    var next = held ? List.<Finding>of() : reviewed.inFiles();
+    long stoppingElsewhere = held ? 0 : reviewed.outsideOnly();
     known = !held;
     if (!findings.equals(next)) {
-      findings = List.copyOf(next);
+      findings = next;
       findingRows.removeAll();
       for (var finding : findings) {
         if (findingRows.getComponentCount() > 0)
@@ -707,8 +714,8 @@ final class ProposalFiles extends StudioPanel {
     findingRows.setVisible(!findings.isEmpty());
     standingNote.setText(held ? HELD_NOTE : "");
     standingNote.setVisible(held);
-    elsewhere.setText(elsewhereText(stoppingElsewhere));
-    elsewhereRow.setVisible(stoppingElsewhere > 0);
+    elsewhere.setText(elsewhereText(stoppingElsewhere, held ? 0 : reviewed.sharedStopping()));
+    elsewhereRow.setVisible(!elsewhere.getText().isEmpty());
     var why = Availability.of(actions, "view.findings").reason();
     Buttons.block(showAll, why);
     findingSection.setVisible(held || !findings.isEmpty() || stoppingElsewhere > 0);
@@ -737,6 +744,16 @@ final class ProposalFiles extends StudioPanel {
     return stopping == 1
         ? "1 more outside these files stops a plan."
         : stopping + " more outside these files stop a plan.";
+  }
+
+  private static String elsewhereText(long outsideOnly, long shared) {
+    var additional = elsewhereText(outsideOnly);
+    if (shared == 0) return additional;
+    var linked =
+        shared == 1
+            ? "1 finding here also points outside these files."
+            : shared + " findings here also point outside these files.";
+    return additional.isEmpty() ? linked : linked + " " + additional;
   }
 
   /// One finding as the Findings pane words it: its severity, code and place on a line that opens
@@ -773,7 +790,33 @@ final class ProposalFiles extends StudioPanel {
             findingActivated.accept(finding);
           }
         });
-    return Ui.column(0, Ui.row(0, open), message);
+    var parts = new ArrayList<JComponent>();
+    parts.add(Ui.row(0, open));
+    parts.add(message);
+    var diagnostic = finding.diagnostic();
+    if (diagnostic != null) addPlaces(parts, diagnostic);
+    return Ui.column(0, parts.toArray(JComponent[]::new));
+  }
+
+  private void addPlaces(List<JComponent> parts, Diagnostic diagnostic) {
+    if (!diagnostic.primaryLabel().isBlank())
+      parts.add(Prose.small(diagnostic.primaryLabel(), "text-secondary"));
+    for (var place : diagnostic.related()) {
+      if (!place.confirmed()) continue;
+      var label = Prose.small(place.label(), "text-secondary");
+      label.setName("agentFindingRelatedLabel");
+      parts.add(label);
+      var range = place.range();
+      var location =
+          SitePath.slashed(place.file()) + ":" + (range.line() + 1) + ":" + (range.start() + 1);
+      var open = Buttons.link(location, Buttons.Height.COMPACT);
+      open.setName("agentFindingRelated");
+      open.setActionCommand("finding.go-to-source");
+      open.setToolTipText("Open " + location);
+      open.getAccessibleContext().setAccessibleName(place.label() + " · " + location);
+      open.addActionListener(event -> relatedActivated.accept(diagnostic, place));
+      parts.add(Ui.row(0, open));
+    }
   }
 
   /// What keeping the changes means while findings stop a plan, in the changed files or in others,

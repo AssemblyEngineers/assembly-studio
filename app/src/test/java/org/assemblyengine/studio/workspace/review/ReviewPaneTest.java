@@ -35,7 +35,9 @@ import org.assemblyengine.studio.checkpoint.FileChange;
 import org.assemblyengine.studio.demo.DemoChanges;
 import org.assemblyengine.studio.findings.Findings;
 import org.assemblyengine.studio.findings.Findings.Finding;
+import org.assemblyengine.studio.lsp.FindingPlace;
 import org.assemblyengine.studio.lsp.LanguageServer;
+import org.assemblyengine.studio.lsp.LanguageServer.Diagnostic;
 import org.assemblyengine.studio.proposal.Review;
 import org.assemblyengine.studio.review.ChangeTree;
 import org.assemblyengine.studio.shapes.AddressChanges;
@@ -89,6 +91,7 @@ public class ReviewPaneTest {
     final List<String> files = new ArrayList<>();
     final List<Integer> lines = new ArrayList<>();
     final List<Finding> findings = new ArrayList<>();
+    final Map<Diagnostic, FindingPlace> related = new HashMap<>();
     final List<ReviewView> views = new ArrayList<>();
     final List<AddressChanges.Change> addresses = new ArrayList<>();
 
@@ -111,6 +114,11 @@ public class ReviewPaneTest {
     @Override
     public void findingActivated(Finding finding) {
       findings.add(finding);
+    }
+
+    @Override
+    public void relatedActivated(Diagnostic diagnostic, FindingPlace place) {
+      related.put(diagnostic, place);
     }
 
     @Override
@@ -191,6 +199,62 @@ public class ReviewPaneTest {
   private static Finding finding(String severity, String code, String message, int line) {
     return new Finding(
         "plots/east.ae", severity, code, null, null, message, "plots/east.ae:" + line + ":3", null);
+  }
+
+  @Test
+  void aSharedFindingOpensItsChangedPlaceWithoutDuplicatingTheOutsideCount() throws Exception {
+    var review = demoReview();
+    var changed =
+        new FindingPlace(
+            Path.of("plots/signal.ae"),
+            new Diagnostic.SourceRange(0, 12, 16),
+            "Also named lamp.",
+            null);
+    var unconfirmed =
+        new FindingPlace(Path.of("plots/old.ae"), changed.range(), "Earlier link.", null, false);
+    var diagnostic =
+        new Diagnostic(
+            "plots/west.ae",
+            2,
+            6,
+            10,
+            1,
+            "AE2005",
+            "lamp",
+            "duplicate_name",
+            "Name used twice.",
+            null,
+            "",
+            "",
+            null,
+            true,
+            null,
+            null,
+            null,
+            new Diagnostic.Evidence(2, "First name.", List.of(unconfirmed, changed), null));
+    var finding = Findings.fromDiagnostic(diagnostic);
+    var reviewed = new ProposedFileCheck.Publication(null, List.of(finding)).forReview(review);
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var heard = new Heard();
+      var pane = new ReviewPane(new Context(), heard);
+      pane.showAgent(review, 2, Map.of(), "1 finding in the changed files.", null, false, false);
+      pane.proposalFiles.setFindings(reviewed, ProposedFileCheck.Standing.CURRENT);
+      var row = rows((Container) find(pane, "agentFindings")).getFirst();
+      var related = (JButton) find(row, "agentFindingRelated");
+      assertEquals("plots/signal.ae:1:13", related.getText());
+      related.doClick();
+      assertEquals(Map.of(diagnostic, changed), heard.related);
+      ((JButton) find(row, "agentFinding")).doClick();
+      assertEquals(List.of(finding), heard.findings);
+      assertEquals("Findings  1", ((JLabel) find(pane, "agentFindingsTitle")).getText());
+      assertEquals(
+          "1 finding here also points outside these files.",
+          ((JTextComponent) find(pane, "agentFindingsElsewhere")).getText());
+      assertEquals(Buttons.Role.SECONDARY, role((JButton) action(pane, "proposal.accept")));
+      pane.proposalFiles.setFindings(List.of(finding), 0, ProposedFileCheck.Standing.HELD);
+      assertFalse(find(pane, "agentFindingsElsewhere").getParent().isVisible());
+    });
   }
 
   @Test

@@ -200,7 +200,7 @@ final class DisplayedReview {
       if (session.changes().isEmpty() && !session.readingSaved())
         pane.proposalFiles.savedAddressesNote("");
       presentAgentReview(
-          made, decisions, observed, observed.inFiles(made), observed.earlierCells(cellsCompile));
+          made, decisions, observed, observed.forReview(made), observed.earlierCells(cellsCompile));
       displayedAgentProposal = state;
       if (finishNeedsRefresh) steps.clearProblem();
       finishNeedsRefresh = false;
@@ -274,12 +274,12 @@ final class DisplayedReview {
       Review made,
       ReviewDecisions decisions,
       ProposedFileCheck.Publication observed,
-      List<Finding> findings,
+      ProposedFileCheck.ReviewFindings findings,
       boolean earlierCells) {
     var state = decisions.view();
     if (!pane.showingAgent()) scene.clear();
     var conflict = decisions.conflict(dirtyFiles.get());
-    var check = agentCheck(made, state, observed, findings);
+    var check = agentCheck(made, state, observed, findings.inFiles());
     boolean cellsPending = check.cellsPending() && conflict == null && !earlierCells;
     var cells = check.comparison(made, conflict != null);
     comparison.compareCells(cells);
@@ -292,10 +292,7 @@ final class DisplayedReview {
         check.message(),
         check.action(),
         cellsPending);
-    pane.proposalFiles.setFindings(
-        findings,
-        ProposedFileCheck.stoppingElsewhere(observed.findings(), findings),
-        check.standing());
+    pane.proposalFiles.setFindings(findings, check.standing());
     pane.proposalFiles.reviewNotices(
         conflict,
         made.files().stream().anyMatch(file -> !file.data() && file.text())
