@@ -74,16 +74,20 @@ public final class FindingArrival {
   void arrived(
       EditorPanel.DiagnosticNavigation result,
       Findings.@Nullable Finding finding,
-      Presentation presentation) {
+      Presentation presentation,
+      InlineFindings.@Nullable MarkedLine origin) {
     switch (result) {
       case INVALID -> status.message("This finding has no usable location.");
       case UNAVAILABLE ->
           status.message("Studio couldn’t go to the finding because its file is unavailable.");
-      case OPENED -> opened(finding, presentation);
+      case OPENED -> opened(finding, presentation, origin);
     }
   }
 
-  private void opened(Findings.@Nullable Finding finding, Presentation presentation) {
+  private void opened(
+      Findings.@Nullable Finding finding,
+      Presentation presentation,
+      InlineFindings.@Nullable MarkedLine origin) {
     status.message(null);
     if (finding != null) marks.sourceOpened(finding);
     dock.revealEditor();
@@ -93,7 +97,7 @@ public final class FindingArrival {
         presentation == Presentation.INLINE
                 && finding != null
                 && lsp.diagnostics().contains(finding.diagnostic())
-            ? inline.show(finding)
+            ? inline.show(finding, origin)
             : null;
     var focus = card == null ? revealCaret.get() : card;
     // Opening a finding is a pick, so a held Inspector moves to the element it is in.
