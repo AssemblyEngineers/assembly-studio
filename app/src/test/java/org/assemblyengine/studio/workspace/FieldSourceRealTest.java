@@ -33,6 +33,7 @@ import javax.swing.JTextField;
 import javax.swing.SwingUtilities;
 import javax.swing.text.JTextComponent;
 import org.assemblyengine.studio.EarthworksSite;
+import org.assemblyengine.studio.FixtureSite;
 import org.assemblyengine.studio.WorkspaceTestSupport;
 import org.assemblyengine.studio.api.Contributions;
 import org.assemblyengine.studio.api.Jobs;
@@ -121,9 +122,9 @@ class FieldSourceRealTest {
   }
 
   private Earthwork open(Theme theme, UnaryOperator<String> design) throws Exception {
-    var fixture = EarthworksSite.copyTo(temporary.resolve("site"));
+    var fixture = EarthworksSite.copyAsBuiltTo(temporary.resolve("site"));
     var site = fixture.site();
-    var grade = site.resolve("grade.ae");
+    var grade = FixtureSite.inAssembly(site, "grade.ae");
     Files.writeString(grade, design.apply(Files.readString(grade)));
     var model = EarthworksWorkspaceFixture.world(fixture);
     var preferences = fixture.preferences(temporary.resolve("state"));

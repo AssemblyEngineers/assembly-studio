@@ -32,6 +32,7 @@ import javax.swing.JSplitPane;
 import javax.swing.SwingUtilities;
 import javax.swing.text.BadLocationException;
 import javax.swing.text.JTextComponent;
+import org.assemblyengine.studio.FixtureSite;
 import org.assemblyengine.studio.WorkspaceTestSupport;
 import org.assemblyengine.studio.api.Contributions.LevelRange;
 import org.assemblyengine.studio.lsp.EngineWaits;
@@ -68,7 +69,7 @@ class EditorAndInspectorLiveTest {
   private Live open(Theme theme, UnaryOperator<String> fixtureEdit) throws Exception {
     var fixture =
         EarthworksWorkspaceFixture.copyTo(temporary.resolve("site"), temporary.resolve("state"));
-    var design = fixture.site().resolve("grade.ae");
+    var design = FixtureSite.inAssembly(fixture.site(), "grade.ae");
     Files.writeString(design, fixtureEdit.apply(Files.readString(design)));
     var model = fixture.world();
     var view = fixture.open(theme, model);

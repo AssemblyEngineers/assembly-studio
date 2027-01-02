@@ -21,6 +21,7 @@ import javax.swing.JMenuItem;
 import javax.swing.JTextArea;
 import javax.swing.SwingUtilities;
 import javax.swing.event.MenuEvent;
+import org.assemblyengine.studio.FixtureSite;
 import org.assemblyengine.studio.actions.Actions;
 import org.assemblyengine.studio.actions.MenuBars;
 import org.assemblyengine.studio.shapes.ElementShapes.ShapeId;
@@ -276,9 +277,10 @@ class LiveCameraOutOfViewTest extends LiveCameraSupport {
   void elementsThereAtOpenAreNotNewAfterAFileInErrorIsFixedOrOneIsRenamed() throws Exception {
     var fixture = fixture();
     var site = fixture.site();
-    var grade = Files.readString(site.resolve("grade.ae"));
-    Files.writeString(site.resolve("grade.ae"), grade + "\ncells broken {\n");
-    Files.writeString(site.resolve("marker.ae"), MARKER.strip() + "\n");
+    var design = FixtureSite.inAssembly(site, "grade.ae");
+    var grade = Files.readString(design);
+    Files.writeString(design, grade + "\ncells broken {\n");
+    Files.writeString(FixtureSite.inAssembly(site, "marker.ae"), MARKER.strip() + "\n");
     var live =
         openWorkspace(
             Theme.DARK,

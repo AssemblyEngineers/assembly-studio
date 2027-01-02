@@ -325,7 +325,9 @@ def earthworks():
     ).stdout.strip()
     for checkout in (ROOT, pathlib.Path(common).parent):
         fixture = checkout.parent / "assembly-earthworks" / "build" / "fixture"
-        if (fixture / "ae.lock").is_file():
+        # A world has a world.lock beside its world.ae, where an older site folder has an ae.lock.
+        world = (fixture / "world.ae").is_file() and (fixture / "world.lock").is_file()
+        if world or (fixture / "ae.lock").is_file():
             return fixture
     return None
 

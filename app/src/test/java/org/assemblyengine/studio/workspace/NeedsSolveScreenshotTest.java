@@ -593,7 +593,7 @@ class NeedsSolveScreenshotTest {
   private record Earthwork(Path root, WorkspaceView view, LanguageServerSession engine) {}
 
   private Earthwork openEarthwork(Theme theme, String name) throws Exception {
-    var fixture = EarthworksSite.copyTo(temporary.resolve(name));
+    var fixture = EarthworksSite.copyAsBuiltTo(temporary.resolve(name));
     var model = EarthworksWorkspaceFixture.world(fixture);
     return new Earthwork(
         fixture.site(),

@@ -14,6 +14,7 @@ import java.nio.file.Path;
 import javax.swing.JComponent;
 import javax.swing.JTextField;
 import javax.swing.SwingUtilities;
+import org.assemblyengine.studio.FixtureSite;
 import org.assemblyengine.studio.WorkspaceTestSupport;
 import org.assemblyengine.studio.actions.Actions;
 import org.assemblyengine.studio.editor.AeEditor;
@@ -48,7 +49,7 @@ class EditorViewportWorkflowTest {
   void sourceStaysVisibleAfterClosingFixReviewAndShrinkingTheWorkArea(
       Change change, @TempDir Path temporary) throws Exception {
     var fixture = EarthworksWorkspaceFixture.copy(temporary);
-    Files.writeString(fixture.site().resolve("piers.ae"), SOURCE);
+    Files.writeString(FixtureSite.inAssembly(fixture.site(), "piers.ae"), SOURCE);
     var model = fixture.world();
     var view = fixture.open(Theme.DARK, model);
     try {

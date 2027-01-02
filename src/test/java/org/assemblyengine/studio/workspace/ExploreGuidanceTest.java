@@ -37,6 +37,7 @@ import javax.swing.JTextField;
 import javax.swing.JToggleButton;
 import javax.swing.SwingUtilities;
 import javax.swing.text.JTextComponent;
+import org.assemblyengine.studio.FixtureSite;
 import org.assemblyengine.studio.actions.Availability;
 import org.assemblyengine.studio.actions.SiteActions.SiteAction;
 import org.assemblyengine.studio.cli.MutationRuns;
@@ -275,7 +276,7 @@ class ExploreGuidanceTest {
   @EnabledIfEnvironmentVariable(named = "STUDIO_NEXT_EARTHWORKS", matches = ".+")
   void relatedToolsSitBesideEachOtherInEarthworksAndTheTestExtension(Theme theme) throws Exception {
     var site = siteFolder();
-    copy(Path.of(System.getenv("STUDIO_NEXT_EARTHWORKS")), site);
+    FixtureSite.copy(Path.of(System.getenv("STUDIO_NEXT_EARTHWORKS")), site, path -> true);
     addTestComponent(site);
     var owner = openSite(site, theme, "allowed", "allowed");
     try {

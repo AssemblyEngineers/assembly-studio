@@ -40,6 +40,7 @@ import javax.swing.JTextField;
 import javax.swing.SwingUtilities;
 import javax.swing.text.JTextComponent;
 import org.assemblyengine.studio.EarthworksSite;
+import org.assemblyengine.studio.FixtureSite;
 import org.assemblyengine.studio.WorkspaceTestSupport;
 import org.assemblyengine.studio.actions.Actions;
 import org.assemblyengine.studio.api.Contributions;
@@ -127,9 +128,9 @@ class LiveSelectionTest {
   }
 
   private Earthwork open(Theme theme, UnaryOperator<String> fixtureEdit) throws Exception {
-    var fixture = EarthworksSite.copyTo(temporary.resolve("site"));
+    var fixture = EarthworksSite.copyAsBuiltTo(temporary.resolve("site"));
     var site = fixture.site();
-    var design = site.resolve("grade.ae");
+    var design = FixtureSite.inAssembly(site, "grade.ae");
     Files.writeString(design, fixtureEdit.apply(Files.readString(design)));
     var model = EarthworksWorkspaceFixture.world(fixture);
     var preferences = fixture.preferences(temporary.resolve("state"));

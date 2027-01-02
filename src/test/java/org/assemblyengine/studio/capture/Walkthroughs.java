@@ -8,6 +8,7 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 import javax.swing.JFrame;
+import org.assemblyengine.studio.FixtureSite;
 import org.assemblyengine.studio.actions.ReduceMotion;
 import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.theme.StudioTheme;
@@ -106,17 +107,12 @@ public final class Walkthroughs {
   /// A copy of a site folder under the scratch home, so the walk never writes to the original.
   Path copy(Path source, String name) throws IOException {
     var target = home.resolve("sites").resolve(name);
-    try (var files = Files.walk(source)) {
-      for (var file : files.toList()) {
-        var relative = source.relativize(file);
-        if (relative.startsWith(".ae/jobs")
-            || relative.startsWith(".ae/plans") && name.equals("earthworks")) continue;
-        var copy = target.resolve(relative.toString());
-        if (Files.isDirectory(file)) Files.createDirectories(copy);
-        else Files.copy(file, copy);
-      }
-    }
-    return target.toRealPath();
+    return FixtureSite.copy(
+        source,
+        target,
+        relative ->
+            !(relative.startsWith(".ae/jobs")
+                || relative.startsWith(".ae/plans") && name.equals("earthworks")));
   }
 
   Path checkout() {

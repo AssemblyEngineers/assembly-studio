@@ -36,6 +36,7 @@ import javax.swing.JComponent;
 import javax.swing.JList;
 import javax.swing.JTextField;
 import javax.swing.SwingUtilities;
+import org.assemblyengine.studio.FixtureSite;
 import org.assemblyengine.studio.WorkspaceTestSupport;
 import org.assemblyengine.studio.lsp.EngineWaits;
 import org.assemblyengine.studio.lsp.LanguageServerSession;
@@ -150,7 +151,8 @@ class FocusReturnRealTest {
       throws Exception {
     var fixture = EarthworksWorkspaceFixture.copy(temporary);
     Files.writeString(
-        fixture.site().resolve("earthworks.ae"), "settings earthworks { bench_every = 6 }\n");
+        FixtureSite.inAssembly(fixture.site(), "earthworks.ae"),
+        "settings earthworks { bench_every = 6 }\n");
     var live = open(Theme.DARK, fixture);
     try {
       var inspector = live.view().elementInspector();

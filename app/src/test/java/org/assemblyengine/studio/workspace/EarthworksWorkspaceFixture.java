@@ -11,6 +11,7 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.function.UnaryOperator;
 import org.assemblyengine.studio.EarthworksSite;
+import org.assemblyengine.studio.FixtureSite;
 import org.assemblyengine.studio.cli.Engine;
 import org.assemblyengine.studio.cli.MutationRuns;
 import org.assemblyengine.studio.demo.DemoSite;
@@ -35,16 +36,27 @@ record EarthworksWorkspaceFixture(EarthworksSite fixture, StudioPreferences pref
   }
 
   static EarthworksWorkspaceFixture copyTo(Path site, Path state) throws IOException {
+    var fixture = EarthworksSite.copyAsBuiltTo(site);
+    return new EarthworksWorkspaceFixture(fixture, fixture.preferences(state));
+  }
+
+  /// A `site.ae` folder, for a test that converts it itself or needs what only a site holds.
+  static EarthworksWorkspaceFixture copySite(Path temporary) throws IOException {
+    return copySite(temporary.resolve("site"), temporary.resolve("state"));
+  }
+
+  static EarthworksWorkspaceFixture copySite(Path site, Path state) throws IOException {
     var fixture = EarthworksSite.copyTo(site);
     return new EarthworksWorkspaceFixture(fixture, fixture.preferences(state));
   }
 
   /// Restore a world whose conversion notice was seen in the previous session.
   static StudioPreferences restoredPreferences(Path temporary) throws Exception {
-    var fixture = EarthworksSite.copyRequiredTo(temporary.resolve("site"));
+    var fixture = EarthworksSite.copyRequiredAsBuiltTo(temporary.resolve("site"));
     var state = temporary.resolve("state");
     var preferences = fixture.preferences(state);
-    var root = WorldServeFixture.convert(fixture.engine(), fixture.site());
+    var root = fixture.site();
+    if (Files.exists(root.resolve("site.ae"))) WorldServeFixture.convert(fixture.engine(), root);
     var scope = WorldServeFixture.scope(fixture.engine(), root);
     SiteMemory.prepare(preferences.siteStatesDirectory(), scope)
         .store()
@@ -54,10 +66,11 @@ record EarthworksWorkspaceFixture(EarthworksSite fixture, StudioPreferences pref
     return StudioPreferences.deferred(state.resolve("preferences.properties"));
   }
 
-  /// Copy the original layout for setup edits, then convert it before reading world files.
+  /// Nothing is solved yet. A setup edit finds its file with `FixtureSite.inAssembly`, since an
+  /// older fixture is a site until `world` converts it.
   static EarthworksWorkspaceFixture copyUnsolved(Path temporary) throws IOException {
     var fixture =
-        EarthworksSite.copyTo(temporary.resolve("site"), EarthworksSite.Contents.UNSOLVED);
+        EarthworksSite.copyAsBuiltTo(temporary.resolve("site"), EarthworksSite.Contents.UNSOLVED);
     return new EarthworksWorkspaceFixture(fixture, fixture.preferences(temporary.resolve("state")));
   }
 
@@ -159,7 +172,7 @@ record EarthworksWorkspaceFixture(EarthworksSite fixture, StudioPreferences pref
   }
 
   void editDesign(UnaryOperator<String> edit) throws IOException {
-    var design = site().resolve(DESIGN);
+    var design = FixtureSite.inAssembly(site(), DESIGN.toString());
     Files.writeString(design, edit.apply(Files.readString(design)));
   }
 

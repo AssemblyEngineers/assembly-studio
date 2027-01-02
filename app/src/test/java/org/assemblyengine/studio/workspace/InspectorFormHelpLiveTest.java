@@ -28,6 +28,7 @@ import javax.swing.JTextField;
 import javax.swing.JViewport;
 import javax.swing.SwingUtilities;
 import javax.swing.text.BadLocationException;
+import org.assemblyengine.studio.FixtureSite;
 import org.assemblyengine.studio.WorkspaceTestSupport;
 import org.assemblyengine.studio.lsp.LanguageServerSession;
 import org.assemblyengine.studio.serve.WorkspaceClient;
@@ -56,7 +57,7 @@ final class InspectorFormHelpLiveTest {
   @EnumSource(Theme.class)
   void hoverAndFocusLeaveOneDescriptionInTheInspector(Theme theme) throws Exception {
     var fixture = EarthworksWorkspaceFixture.copy(temporary);
-    var settings = fixture.site().resolve("settings.ae");
+    var settings = FixtureSite.inAssembly(fixture.site(), "settings.ae");
     Files.writeString(settings, "settings earthworks {\n  cut_slope = 1/2\n}\n");
     var model = fixture.world();
     var engine = (LanguageServerSession) model.lsp();
