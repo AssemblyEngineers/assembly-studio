@@ -38,6 +38,21 @@ def javaQuality = tasks.register('javaQuality', Checkstyle) {
         html.required = true
     }
 }
+
+// Nobody sees what Studio prints once it runs from the Dock or a start menu.
+def strayPrinting = tasks.register('strayPrinting', Checkstyle) {
+    group = 'verification'
+    description = 'Refuses printing to the standard streams in product code.'
+    source allprojects.collect { it.file('src/main') }
+    include '**/*.java'
+    // The one class that may print. It owns the log and what is said when there is none.
+    exclude '**/studio/diagnostics/StudioLog.java'
+    classpath = files()
+    configFile = file('gradle/stray-printing.xml')
+    maxWarnings = 0
+    maxHeapSize = '2g'
+}
+javaQuality.configure { dependsOn strayPrinting }
 tasks.named('check') { dependsOn javaQuality }
 
 // A quick local check for work in progress. The full check also runs in a source archive.

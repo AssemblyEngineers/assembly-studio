@@ -58,6 +58,7 @@ import org.assemblyengine.studio.cli.WorldInspect;
 import org.assemblyengine.studio.contracts.NewerWorld;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.diagnostics.StudioDiagnostics;
+import org.assemblyengine.studio.diagnostics.StudioLog;
 import org.assemblyengine.studio.diagnostics.TraceOnly;
 import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.lifecycle.QuitCoordinator;
@@ -486,7 +487,7 @@ public final class Screens {
             // Stays printed. Halting runs no shutdown hook, so nothing waits for the log.
             Thread.ofVirtual()
                 .start(() ->
-                    System.err.println(
+                    StudioLog.print(
                         "WARNING: Confirmed process exit exceeded its deadline; halting Studio"));
             hardExit.run();
           }

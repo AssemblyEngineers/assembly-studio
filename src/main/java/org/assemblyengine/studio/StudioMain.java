@@ -43,11 +43,11 @@ public final class StudioMain {
     try {
       launch = parse(args);
     } catch (InvalidPathException failure) {
-      System.err.println("Invalid site folder: " + failure.getInput() + ".");
+      StudioLog.print("Invalid site folder: " + failure.getInput() + ".");
       System.exit(2);
       return;
     } catch (IllegalArgumentException failure) {
-      System.err.println(failure.getMessage());
+      StudioLog.print(failure.getMessage());
       System.exit(2);
       return;
     }
