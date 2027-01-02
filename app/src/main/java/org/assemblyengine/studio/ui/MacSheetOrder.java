@@ -122,6 +122,6 @@ final class MacSheetOrder {
 
   private static void report() {
     if (REPORTED.compareAndSet(false, true))
-      StudioDiagnostics.warn("Studio can't keep a dialog in front of its window.");
+      StudioDiagnostics.warn("Studio can’t keep a dialog in front of its window.");
   }
 }
