@@ -52,7 +52,7 @@ final class DiagnosticDecoder {
     var texts = new HashMap<Path, String>();
     var repairText =
         entries.stream().anyMatch(DiagnosticDecoder::needsSource) ? repairText(publication) : null;
-    if (repairText != null) texts.put(publication.file(), repairText);
+    if (repairText != null && publication.open() != null) texts.put(publication.file(), repairText);
     var path = SitePath.slashed(publication.file());
     var findings = new ArrayList<Diagnostic>();
     for (Object item : entries) {
@@ -87,7 +87,12 @@ final class DiagnosticDecoder {
         var text = texts.get(file);
         if (text == null) {
           var buffer = buffers.get(file);
-          text = buffer == null ? readRepairText(site, file) : editorRepairText(buffer.text());
+          if (buffer == null) {
+            // A disk path alone cannot certify bytes. Opening it asks the server for a new check.
+            places.add(new FindingPlace(file, range, label, null));
+            continue;
+          }
+          text = editorRepairText(buffer.text());
           if (text == null) continue;
           texts.put(file, text);
         }

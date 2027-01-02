@@ -22,7 +22,8 @@ public record DiagnosticLocation(
     @Nullable RepairLocation repair,
     int endLine,
     @Nullable String source,
-    @Nullable StopPlace stop) {
+    @Nullable StopPlace stop,
+    boolean approximate) {
   @Override
   public String toString() {
     return file + " (" + line + ", " + column + ")";
@@ -30,12 +31,12 @@ public record DiagnosticLocation(
 
   public static DiagnosticLocation from(StopPlace place) {
     return new DiagnosticLocation(
-        place.file(), place.start().line(), 1, 0, null, place.start().line(), null, place);
+        place.file(), place.start().line(), 1, 0, null, place.start().line(), null, place, false);
   }
 
   public DiagnosticLocation(
       Path file, int line, int column, int end, @Nullable RepairLocation repair) {
-    this(file, line, column, end, repair, line, null, null);
+    this(file, line, column, end, repair, line, null, null, false);
   }
 
   public static DiagnosticLocation from(FindingPlace place) {
@@ -48,7 +49,8 @@ public record DiagnosticLocation(
         null,
         range.endLine() + 1,
         place.source(),
-        null);
+        null,
+        place.source() == null);
   }
 
   public DiagnosticLocation(Path file, int line, int column, int end) {
@@ -67,6 +69,8 @@ public record DiagnosticLocation(
   }
 
   @Nullable DiagnosticLocation resolveIn(String text) {
+    // EditorPanel clamps a point to the document. Only confirmed ranges select text.
+    if (approximate) return this;
     if (stop != null) {
       var range = stop.checked(text).orElse(null);
       return range == null
@@ -79,7 +83,8 @@ public record DiagnosticLocation(
               null,
               range.endLine() + 1,
               null,
-              null);
+              null,
+              false);
     }
     if (repair != null && repair.matches(text)) {
       var range = repair.range();
@@ -128,7 +133,8 @@ public record DiagnosticLocation(
               diagnostic.repairLocation(),
               diagnostic.endLine() + 1,
               diagnostic.evidence().source(),
-              null));
+              null,
+              false));
     } catch (InvalidPathException | NullPointerException e) {
       return Optional.empty();
     }

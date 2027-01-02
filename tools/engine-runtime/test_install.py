@@ -435,7 +435,11 @@ class InstallTest(unittest.TestCase):
         current, current_modules = install.pinned()
         self.assertRegex(revision, r"^[0-9a-f]{40}$")
         self.assertNotEqual(revision, current)
-        self.assertEqual(modules, current_modules)
+        self.assertIn("logging", current_modules)
+        self.assertNotIn("logging", modules)
+        self.assertEqual(modules, ["cli", "engine", "sync-protocol", "canonical-json",
+                                   "extension-api", "authoring", "authoring-api", "lsp",
+                                   "serve", "workspace", "world"])
 
 
 @unittest.skipUnless(os.environ.get("STUDIO_INSTALL_ENGINE_REAL") == "1",

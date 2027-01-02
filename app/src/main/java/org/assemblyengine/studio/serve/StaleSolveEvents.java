@@ -150,6 +150,8 @@ public final class StaleSolveEvents {
       var events = new ArrayList<Map<String, @Nullable Object>>();
       for (var line : lines) {
         Object event = Json.parse(line);
+        if (event instanceof Map<?, ?> row && row.get("findings") instanceof List<?> findings)
+          for (var finding : findings) ContractSchema.upgradeLegacyFinding(finding);
         SCHEMA.validate(event);
         events.add(Json.object(Objects.requireNonNull(event)));
       }

@@ -83,7 +83,13 @@ class RealOutdatedDiagnosticsTest {
       EngineWaits.awaitReady(server);
       server.openDocument(FILE, SAVED);
       server.openDocument(other, duplicate);
-      EngineWaits.await(server, () -> duplicates(server).size() == 1, "one duplicate finding");
+      EngineWaits.await(
+          server,
+          () ->
+              duplicates(server).stream()
+                  .anyMatch(d -> d.related().stream().anyMatch(FindingPlace::confirmed)),
+          "one duplicate finding");
+      assertEquals(1, duplicates(server).size());
       var finding = duplicates(server).getFirst();
       assertFalse(finding.primaryLabel().isBlank());
       assertEquals(1, finding.related().size());
@@ -98,6 +104,31 @@ class RealOutdatedDiagnosticsTest {
       server.changeDocument(other, saved);
       EngineWaits.await(server, () -> duplicates(server).isEmpty(), "the duplicate to clear");
       assertEquals(saved, Files.readString(site.resolve(other)));
+    }
+  }
+
+  @Test
+  void openingAChangedRelatedFileRechecksItsNewBytes() throws Exception {
+    var site = createSite(SAVED);
+    var other = Path.of("bay/second.ae");
+    Files.writeString(site.resolve(other), SAVED);
+    try (var server = WorldServeFixture.connect(AE, site)) {
+      EngineWaits.awaitReady(server);
+      EngineWaits.await(
+          server,
+          () ->
+              duplicates(server).stream()
+                  .anyMatch(d -> d.related().stream().anyMatch(FindingPlace::confirmed)),
+          "a duplicate in closed files");
+      var link = duplicates(server).getFirst().related().getFirst();
+      var edited = SAVED.replace("platform", "other");
+      Files.writeString(site.resolve(link.file()), edited);
+      assertFalse(link.matches(edited));
+      server.openDocument(link.file(), edited);
+      EngineWaits.await(
+          server,
+          () -> duplicates(server).isEmpty() && server.designCurrent(),
+          "the check after opening the changed file");
     }
   }
 

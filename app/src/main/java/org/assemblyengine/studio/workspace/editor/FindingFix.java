@@ -100,7 +100,7 @@ public record FindingFix(String title, Range reportedRange, String uri, List<Tex
   public static Map<String, Object> range(Diagnostic finding) {
     return Map.of(
         "start", Map.of("line", finding.line(), "character", finding.start()),
-        "end", Map.of("line", finding.line(), "character", finding.end()));
+        "end", Map.of("line", finding.endLine(), "character", finding.end()));
   }
 
   public static Map<String, Object> request(Path root, Path file, Diagnostic diagnostic) {

@@ -317,6 +317,28 @@ public interface LanguageServer extends AutoCloseable {
       return evidence.related();
     }
 
+    Diagnostic withRelated(List<FindingPlace> places) {
+      return new Diagnostic(
+          file,
+          line,
+          start,
+          end,
+          severity,
+          code,
+          name,
+          cause,
+          message,
+          cells,
+          step,
+          fixTitle,
+          namedPart,
+          positioned,
+          standing,
+          choiceSource,
+          repairLocation,
+          new Evidence(endLine(), primaryLabel(), places, evidence.source()));
+    }
+
     public boolean matchesSource(String text) {
       return evidence.source() == null || evidence.source().equals(text);
     }

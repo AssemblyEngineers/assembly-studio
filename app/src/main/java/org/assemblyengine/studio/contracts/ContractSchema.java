@@ -129,6 +129,15 @@ public final class ContractSchema {
     }
   }
 
+  /// Upgrade parsed events before validating the envelope, including nested root findings.
+  public static void upgradeLegacyFinding(@Nullable Object value) {
+    if (!(value instanceof Map<?, ?> finding)
+        || !(finding.get("explanation") instanceof Map<?, ?> raw)) return;
+    var explanation = Json.object(raw);
+    explanation.putIfAbsent("primary", null);
+    upgradeLegacyFinding(explanation.get("root"));
+  }
+
   /// Terminal findings share the solve contract, including nested root findings.
   public static void validateFindingExplanation(@Nullable Object value) {
     // A saved finding can predate the primary place. Keep every other member subject to the

@@ -50,15 +50,46 @@ final class DocumentLifecycle {
   }
 
   private static final class FileFindings {
-    final List<Diagnostic> entries;
+    List<Diagnostic> entries;
+    private @Nullable List<Diagnostic> pending;
     final @Nullable Buffer source;
     final int issuedWhenPublished;
     boolean awaitingStatus;
 
     FileFindings(List<Diagnostic> entries, @Nullable Buffer source, int issuedWhenPublished) {
       this.entries = List.copyOf(entries);
+      if (entries.stream().anyMatch(d -> !d.related().isEmpty())) {
+        pending = this.entries;
+        this.entries = withoutLinks(entries, null);
+      }
       this.source = source;
       this.issuedWhenPublished = issuedWhenPublished;
+    }
+
+    /// Keep the labels while waiting, but never expose a speculative buffer or destination.
+    private static List<Diagnostic> withoutLinks(List<Diagnostic> findings, @Nullable Path file) {
+      return findings.stream()
+          .map(d -> {
+            if (d.related().isEmpty()) return d;
+            return d.withRelated(
+                d.related().stream()
+                    .map(place ->
+                        file == null || file.equals(place.file()) ? place.unconfirmed() : place)
+                    .toList());
+          })
+          .toList();
+    }
+
+    void settleLinks(boolean matched) {
+      if (matched && pending != null) entries = pending;
+      pending = null;
+    }
+
+    void forgetLinks(Path file) {
+      if (entries.stream()
+          .noneMatch(d -> d.related().stream().anyMatch(p -> p.file().equals(file)))) return;
+      pending = null;
+      entries = withoutLinks(entries, file);
     }
 
     boolean admitClear(@Nullable Integer version, @Nullable Document opened) {
@@ -88,6 +119,7 @@ final class DocumentLifecycle {
     var buffer = issue(file, text);
     closing.remove(file);
     open.put(file, new Document(buffer));
+    // A disk link can still finish its point-only jump as this tab opens.
     updateFindingView();
     return buffer;
   }
@@ -95,6 +127,7 @@ final class DocumentLifecycle {
   Buffer change(Path file, String text) {
     var document = Objects.requireNonNull(open.get(file), "Document not open");
     document.change(issue(file, text));
+    forgetLinks(file);
     updateFindingView();
     return document.buffer;
   }
@@ -102,6 +135,7 @@ final class DocumentLifecycle {
   boolean close(Path file) {
     var document = open.remove(file);
     if (document == null) return false;
+    forgetLinks(file);
     // Keep the last overlay while its check can still replace an outstanding list or settle
     // findings that were typed over.
     if (findings.containsKey(file)) closing.put(file, document);
@@ -150,7 +184,23 @@ final class DocumentLifecycle {
   }
 
   void inheritFindings() {
-    findings.values().forEach(published -> published.awaitingStatus = true);
+    findings
+        .values()
+        .forEach(published -> {
+          published.awaitingStatus = true;
+          published.pending = null;
+          published.entries = FileFindings.withoutLinks(published.entries, null);
+        });
+    updateFindingView();
+  }
+
+  void settleLinks(boolean matched) {
+    for (var published : findings.values()) published.settleLinks(matched);
+    updateFindingView();
+  }
+
+  private void forgetLinks(Path file) {
+    for (var published : findings.values()) published.forgetLinks(file);
   }
 
   /// Status follows the compile's diagnostics. The caller has verified the text and inputs. Silence
@@ -195,6 +245,11 @@ final class DocumentLifecycle {
   }
 
   boolean finishPublication(Publication publication, List<Diagnostic> entries) {
+    return finishPublication(publication, entries, true);
+  }
+
+  boolean finishPublication(
+      Publication publication, List<Diagnostic> entries, boolean stableBuffers) {
     var file = publication.file();
     // Parsing can outlast another open, edit or close. The version also catches an open and
     // close during parsing when there was no open buffer at either end.
@@ -203,7 +258,9 @@ final class DocumentLifecycle {
     if (publication.open() == null
         && !publication.diskBacked()
         && buffer(closing.get(file)) != publication.compiled()) return false;
-    findings.put(file, new FileFindings(entries, publication.compiled(), lastVersion(file)));
+    var published = new FileFindings(entries, publication.compiled(), lastVersion(file));
+    if (!stableBuffers) published.settleLinks(false);
+    findings.put(file, published);
     // A disk list needs no old text or edits. The issued versions still identify a later clear.
     if (publication.diskBacked()) closing.remove(file);
     updateFindingView();

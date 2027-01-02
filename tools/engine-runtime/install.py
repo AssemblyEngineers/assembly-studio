@@ -35,6 +35,11 @@ def pinned(pin=PIN):
     revision = (build.HERE / pin).read_text().strip()
     if not re.fullmatch("[0-9a-f]{40}", revision):
         raise InstallError(f"Expected a full Engine commit in {pin}.")
+    # The last site.ae release predates the logging module. Its layout is independent
+    # of the current candidate, including when the next candidate adds another module.
+    if pin == OLD_SITE_PIN:
+        return revision, ["cli", "engine", "sync-protocol", "canonical-json", "extension-api",
+                          "authoring", "authoring-api", "lsp", "serve", "workspace", "world"]
     profile = json.loads((build.HERE / build.PINNED_PROFILE).read_text())
     return revision, profile.get("modules", build.DEFAULT_MODULES)
 

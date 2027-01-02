@@ -118,7 +118,9 @@ class LiveLanguageServerTest {
     Path script = dir.resolve("bad.py");
     Files.writeString(
         script,
-        "import sys,time\nsys.stdout.write('Content-Length: 999999999\\r\\n\\r\\n');sys.stdout.flush()\ntime.sleep(30)\n");
+        "import sys,time\n"
+            + "sys.stdout.write('Content-Length: 999999999\\r\\n\\r\\n');sys.stdout.flush()\n"
+            + "time.sleep(30)\n");
     try (var server =
         servers.track(new LiveLanguageServer(List.of("python3", script.toString()), dir))) {
       await(() -> server.state() == LanguageServer.State.STOPPED);
@@ -839,6 +841,65 @@ class LiveLanguageServerTest {
       reportFindings(server, file, null, "New saved-file error");
       reportStatus(server, 0, Map.of());
       assertEquals(List.of("New saved-file error"), messages(server, "platform.ae"));
+    }
+  }
+
+  @Test
+  void aDelayedPublicationCannotBindARelatedNameToTheNewBuffer() throws Exception {
+    try (var server = placedServer()) {
+      var first = Path.of("a.ae");
+      var second = Path.of("b.ae");
+      var site = dir.toRealPath();
+      server.openDocument(first, "amber");
+      server.openDocument(second, "amber");
+      var range =
+          Map.of(
+              "start", Map.of("line", 0, "character", 0), "end", Map.of("line", 0, "character", 5));
+      var link =
+          Map.of(
+              "message",
+              "Also named amber",
+              "location",
+              Map.of("uri", site.resolve(second).toUri().toString(), "range", range));
+      var diagnostic =
+          Map.of(
+              "range",
+              range,
+              "code",
+              "AE2005",
+              "severity",
+              1,
+              "message",
+              "Repeated name",
+              "relatedInformation",
+              List.of(link));
+      var params =
+          Map.of(
+              "uri",
+              dir.resolve(first).toUri().toString(),
+              "version",
+              1,
+              "findings",
+              List.of(diagnostic));
+      server.changeDocument(second, "other");
+      server.request("test/publish", params).get(3, TimeUnit.SECONDS);
+      assertEquals(1, server.diagnostics().size(), server.diagnostics()::toString);
+      assertEquals(
+          1, server.diagnostics().getFirst().related().size(), server.diagnostics()::toString);
+      var waiting = server.diagnostics().getFirst().related().getFirst();
+      assertFalse(waiting.confirmed());
+      assertFalse(waiting.matches("other"));
+      reportStatus(server, 0, Map.of("a.ae", 1, "b.ae", 1));
+      assertFalse(server.diagnostics().getFirst().related().getFirst().confirmed());
+      reportStatus(server, 0, server.fileVersions());
+      assertFalse(server.diagnostics().getFirst().related().getFirst().confirmed());
+      server.changeDocument(second, "amber");
+      server.request("test/publish", params).get(3, TimeUnit.SECONDS);
+      assertFalse(server.diagnostics().getFirst().related().getFirst().confirmed());
+      reportStatus(server, 0, server.fileVersions());
+      assertTrue(server.diagnostics().getFirst().related().getFirst().matches("amber"));
+      server.changeDocument(second, "other");
+      assertFalse(server.diagnostics().getFirst().related().getFirst().confirmed());
     }
   }
 
