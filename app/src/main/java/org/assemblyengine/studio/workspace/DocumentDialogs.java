@@ -14,6 +14,7 @@ import javax.swing.JComponent;
 import javax.swing.JPanel;
 import org.assemblyengine.studio.actions.Actions;
 import org.assemblyengine.studio.contracts.SitePath;
+import org.assemblyengine.studio.extensions.LoadChoice;
 import org.assemblyengine.studio.extensions.LoadPrompt;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.ui.Buttons;
@@ -103,7 +104,7 @@ final class DocumentDialogs {
   }
 
   /// Whether to load an extension's Studio module, from a test's answer where it gives one.
-  boolean decideLoadModule(String name, String fingerprint, Consumer<Boolean> reply) {
+  LoadChoice decideLoadModule(String name, String fingerprint, Consumer<LoadChoice> reply) {
     return loadModule.ask(name, fingerprint, reply);
   }
 

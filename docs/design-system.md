@@ -180,6 +180,11 @@ capsule when the site is the recorded demo, then Back and Forward, then the Solv
 is fully rounded, filled with `surface-panel` and edged with `border-subtle` (`border-control` in
 high contrast). The next steps sit at the right end, followed by the command palette and Settings.
 
+While nothing is selected, Solve offers the one element that needs a solve, or Solve everything out
+of date for several, and otherwise the last solve. A disabled Solve writes why beside its capsule in
+`text-secondary`, no wider than `toolbar-reason-max-width`. On a narrow window those words are what
+gives way.
+
 ## Editor and preview
 
 The open file is a filled capsule `control-height-compact` tall with `radius-md` corners, and the
@@ -426,6 +431,17 @@ cards with the record's wording unchanged. Material puts the cell counts in one 
 another, with the table's column names as the card's header and the caveat as quiet text under
 both. Apply and Render stay in the pane's header. When the next step is
 Roll back it is as quiet as Show in preview and only opens its review.
+
+The header offers the one next step as a button. While a change waits in Review the button opens it
+and names what waits, such as Review the agent’s changes, and the sentence above says to decide it
+first. Once nothing waits in Review, a solve the design needs comes next: Solve and the element's
+name, or Solve everything out of date when there are several. Create plan follows. An agent turn
+that is still running offers none of the first two. When the newest plan is applied and there is a
+step to take, the header is titled Next plan, the step comes before Render, Apply and the server line
+are left out, and one quiet line names the applied plan that Render and the summary below are about.
+The summary does not offer Create plan a second time while the header does.
+The step runs the same registry action as the menus, with that action's confirmations. A disabled
+review or solve step says why in words. Nothing starts until it is pressed.
 
 Once an Apply or Roll back of the plan on show ends, a banner above the counts says how it went, in
 the words of the command's own window: Applied and checked, Applied, but 3 cells differ, or Studio

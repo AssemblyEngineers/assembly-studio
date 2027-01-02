@@ -62,10 +62,13 @@ public final class FindingCopy {
 
   /// Why an element waits for a solve, as the findings list and the solve preview say it.
   ///
+  /// A solve records what it read of the design and of the world, and a change to either makes it
+  /// out of date. A build changes the ground too, so the text must not point at the design alone.
+  ///
   /// @param standing a standing that needs a solve
   public static String solveTitle(SolveStanding standing) {
     return switch (standing) {
-      case STALE -> "Changed since the last solve";
+      case STALE -> "The design or the ground changed since the last solve";
       case ABSENT -> "Needs solve";
       case DEPENDENCY -> "Waiting for another solve";
       case NONE -> throw new IllegalArgumentException("The element needs no solve.");

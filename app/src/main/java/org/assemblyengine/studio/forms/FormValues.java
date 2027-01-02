@@ -1,5 +1,6 @@
 package org.assemblyengine.studio.forms;
 
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -20,9 +21,9 @@ import org.jspecify.annotations.Nullable;
 /// The values one form shows, and every fact the form derives from them.
 ///
 /// Only a value the host accepted, or one staged for required site setup, enters the written
-/// values. A drafted setting displays its draft's initial value, not a written one, until the draft
-/// ends. A form for an element has no site values; a site form's site values say where each
-/// effective value comes from.
+/// values. A drafted setting displays its draft's value, not a written one, until the draft ends. A
+/// form for an element has no site values; a site form's site values say where each effective value
+/// comes from.
 final class FormValues {
   /// A level shown in a row or a summary, with the value the form displays for it.
   record RowLevel(
@@ -34,6 +35,9 @@ final class FormValues {
       return new LevelId(address.member(), address.row(), address.field());
     }
   }
+
+  /// A row that lacks fields it requires.
+  record RowGap(int row, List<Member.Field> fields) {}
 
   /// What a text control was bound to when it was built, so a rebuilt control can tell whether it
   /// still edits the same thing.
@@ -60,7 +64,7 @@ final class FormValues {
   private final Map<String, MemberPresentation> labels = new HashMap<>();
   private final @Nullable Map<String, SettingValue> siteValues;
   final boolean assembly;
-  private @Nullable SettingDraft draft;
+  private final Map<String, SettingDraft> drafts = new LinkedHashMap<>();
 
   /// @param siteValues the site's effective values, or null for an element's settings
   FormValues(
@@ -99,9 +103,10 @@ final class FormValues {
     return Objects.requireNonNull(labels.get(member.name()));
   }
 
-  /// The value displayed for a setting: a draft's initial value, or the written one.
+  /// The value displayed for a setting: its draft's value, or the written one.
   @Nullable MemberValue value(Member m) {
-    return isDraft(m) ? Objects.requireNonNull(draft).initial() : values.get(m.name());
+    var draft = draft(m);
+    return draft != null ? draft.initial() : values.get(m.name());
   }
 
   /// The written or staged value, ignoring any draft.
@@ -116,23 +121,29 @@ final class FormValues {
   }
 
   boolean isDraft(Member member) {
-    return draft != null && draft.member() == member;
+    return draft(member) != null;
   }
 
-  @Nullable SettingDraft draft() {
-    return draft;
+  /// The setting's open draft, or null.
+  @Nullable SettingDraft draft(Member member) {
+    var draft = drafts.get(member.name());
+    return draft != null && draft.member() == member ? draft : null;
   }
 
-  /// Opens a draft, or carries one over from the form this one replaces.
+  List<SettingDraft> drafts() {
+    return List.copyOf(drafts.values());
+  }
+
+  /// Opens a draft, replaces the setting's own, or carries one over from the form this one
+  /// replaces. A draft of another setting closes if it holds no value yet.
   void startDraft(SettingDraft next) {
-    draft = next;
+    if (!isDraft(next.member())) drafts.values().removeIf(SettingDraft::untouched);
+    drafts.put(next.member().name(), next);
   }
 
-  /// Ends the open draft and returns it.
-  @Nullable SettingDraft takeDraft() {
-    var ended = draft;
-    draft = null;
-    return ended;
+  /// Ends the setting's draft and returns it.
+  @Nullable SettingDraft takeDraft(Member member) {
+    return isDraft(member) ? drafts.remove(member.name()) : null;
   }
 
   /// Whether the settings shown here still match `declarations`, so a new reply can keep them.
@@ -245,6 +256,29 @@ final class FormValues {
         : "Not used while " + sibling.label() + " is unset";
   }
 
+  /// What the rows of `value` still require, one entry for each incomplete row, in order.
+  List<RowGap> gaps(Member member, @Nullable MemberValue value) {
+    if (!(value instanceof MemberValue.RecordsValue records)) return List.of();
+    var gaps = new ArrayList<RowGap>();
+    for (int i = 0; i < records.rows().size(); i++) {
+      var row = records.rows().get(i);
+      var fields =
+          member.fields().stream()
+              .filter(field ->
+                  field.required()
+                      && MemberCollections.empty(row.get(field.name()))
+                      && unusedWhen(member, field, row) == null)
+              .toList();
+      if (!fields.isEmpty()) gaps.add(new RowGap(i, fields));
+    }
+    return List.copyOf(gaps);
+  }
+
+  /// How many required fields the rows of `value` lack.
+  int missing(Member member, @Nullable MemberValue value) {
+    return gaps(member, value).stream().mapToInt(gap -> gap.fields().size()).sum();
+  }
+
   static Optional<String> inherited(MemberPresentation p, @Nullable MemberValue written) {
     return written == null && p.inheritedValue().isPresent() ? p.inherits() : Optional.empty();
   }
@@ -298,7 +332,7 @@ final class FormValues {
     var member = member(address);
     return member == null
         ? null
-        : new TextBinding(member, p(member), values.get(member.name()), siteDefault(member));
+        : new TextBinding(member, p(member), value(member), siteDefault(member));
   }
 
   boolean levelDisplayedInRow(Member member, ShapeId shape, RowLevel level) {

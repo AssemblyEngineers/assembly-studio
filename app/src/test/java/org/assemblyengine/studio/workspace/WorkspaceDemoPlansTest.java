@@ -87,7 +87,10 @@ class WorkspaceDemoPlansTest {
             view.selectStoredPlan(PLAN);
             return buffer.getText();
           });
-      await(() -> PLAN.equals(pane.selectedPlanId()) && !pane.material().canCancel());
+      await(() ->
+          PLAN.equals(pane.selectedPlanId())
+              && !pane.material().canCancel()
+              && view.previewData().isPlanAvailable());
       SwingUtilities.invokeAndWait(() -> {
         assertSame(
             pane, assertInstanceOf(JTabbedPane.class, pane.getParent()).getSelectedComponent());

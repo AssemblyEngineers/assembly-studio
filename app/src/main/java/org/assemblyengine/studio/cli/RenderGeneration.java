@@ -27,7 +27,7 @@ public final class RenderGeneration {
 
   private static final String UNCERTAIN =
       "Local render files may have been partially changed. Inspect them before retrying.";
-  private final ProcessRunner runner = new ProcessRunner(1024 * 1024);
+  private final ProcessRunner runner = new ProcessRunner(ProcessRunner.EVENTS_LIMIT);
 
   private static final int DEFAULT_ARGUMENTS = 9;
   private static final int CAMERA_ARGUMENTS = 17;

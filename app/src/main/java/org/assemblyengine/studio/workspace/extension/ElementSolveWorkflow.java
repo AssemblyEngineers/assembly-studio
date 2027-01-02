@@ -322,6 +322,11 @@ public final class ElementSolveWorkflow implements AutoCloseable {
     return new Recall(intent, reason);
   }
 
+  /// The elements a plan waits for a solve of, in the engine's order.
+  public List<String> needed() {
+    return pendingSolves.blockingPlan();
+  }
+
   public @Nullable Intent planTarget(List<String> names) {
     var needed = pendingSolves.blockingPlan();
     for (var name : names) {

@@ -112,8 +112,9 @@ final class DesignFileWorkflow {
     if (site.isDemo()) return "Creating a " + what + " requires a local site.";
     var restore = coordination.restoreReason();
     if (restore != null) return restore;
-    var busy = editor.busyReason();
-    return busy != null ? busy : creationContextUnavailableReason(what);
+    // Before the editor's own reason: an agent's turn starts by saving, and lasts longer.
+    var context = creationContextUnavailableReason(what);
+    return context != null ? context : editor.busyReason();
   }
 
   private @Nullable String creationContextUnavailableReason(String what) {

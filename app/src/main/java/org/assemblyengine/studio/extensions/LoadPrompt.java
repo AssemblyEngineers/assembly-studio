@@ -12,10 +12,10 @@ public interface LoadPrompt {
   /// `reply` takes the choice on the EDT as it is made, and it counts from then. A modal dialog
   /// runs its own event loop, and a dialog opened later runs inside that one, so this call can
   /// return long after the choice. The returned value counts only where `reply` was never called.
-  boolean ask(String name, String fingerprint, Consumer<Boolean> reply);
+  LoadChoice ask(String name, String fingerprint, Consumer<LoadChoice> reply);
 
   /// A prompt whose choice is known only when it returns.
   static LoadPrompt onReturn(BiPredicate<String, String> prompt) {
-    return (name, fingerprint, reply) -> prompt.test(name, fingerprint);
+    return (name, fingerprint, reply) -> LoadChoice.of(prompt.test(name, fingerprint));
   }
 }

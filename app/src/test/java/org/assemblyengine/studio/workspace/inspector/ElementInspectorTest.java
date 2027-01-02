@@ -594,7 +594,8 @@ public class ElementInspectorTest {
     var finding =
         new Findings.Finding(
             "grade.ae", "error", "AE3005", "", "stale", message, "grade.ae:1:11", null);
-    assertEquals("Changed since the last solve", FindingCopy.title(finding));
+    assertEquals(
+        "The design or the ground changed since the last solve", FindingCopy.title(finding));
     assertTrue(FindingCopy.details(finding).contains(message), "Details keeps the exact message");
   }
 

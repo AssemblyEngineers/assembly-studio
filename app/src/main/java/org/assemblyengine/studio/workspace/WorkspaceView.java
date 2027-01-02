@@ -66,6 +66,7 @@ import org.assemblyengine.studio.demo.RecordedSite;
 import org.assemblyengine.studio.documents.WorkspaceEditApplier;
 import org.assemblyengine.studio.extensions.ExtensionCalls;
 import org.assemblyengine.studio.extensions.ExtensionSession;
+import org.assemblyengine.studio.extensions.LoadChoice;
 import org.assemblyengine.studio.findings.Findings;
 import org.assemblyengine.studio.kits.KitDocument;
 import org.assemblyengine.studio.kits.KitEditor;
@@ -202,6 +203,7 @@ import org.assemblyengine.studio.workspace.plan.PlanPane;
 import org.assemblyengine.studio.workspace.plan.PlanSource;
 import org.assemblyengine.studio.workspace.plan.PlanStaging;
 import org.assemblyengine.studio.workspace.plan.PlanStanding;
+import org.assemblyengine.studio.workspace.plan.PlanStep;
 import org.assemblyengine.studio.workspace.plan.ReceiptSummary;
 import org.assemblyengine.studio.workspace.plan.SavedArtifactCatalog;
 import org.assemblyengine.studio.workspace.plan.SavedArtifactSelection;
@@ -408,6 +410,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   private final AgentPanel agent;
   // Null for a demo site, which draws the built-in scene.
   private final @Nullable LocalScene localScene;
+  private @Nullable Supplier<Optional<String>> standInWorld;
   private final ElementSelection selection = new ElementSelection();
   private final ElementShapes shapes = new ElementShapes();
   private final ShapeNavigation shapeNavigation = new ShapeNavigation(selection, shapes);
@@ -1705,6 +1708,8 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
             this::run);
     marks.onFindingActions(() -> run("view.findings"), this::goToFindingSource);
     marks.onShowPlan(() -> run("view.plan"));
+    marks.onPutAway(planPane::comparisonPutAway);
+    marks.onPlanWanted(id -> plans.display().open(id));
 
     if (recording != null) connectRecordedCells();
     else preview.onTaken(reading -> view3d.useTakenCells(reading.runs(), reading.truncated()));
@@ -1831,6 +1836,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         status.previewHidden(!view3d.isShowing());
     });
     status.previewHidden(!view3d.isShowing());
+    scene.onWorldDrawn(this::showBuiltWorld);
     scene.bindSetup(
         this::engineTrusted,
         () -> startup != null && startup.choosingSnapshot(),
@@ -2719,6 +2725,11 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     }
 
     @Override
+    public @Nullable PlanStep stepBeforePlan() {
+      return WorkspaceView.this.stepBeforePlan();
+    }
+
+    @Override
     public @Nullable String unavailableReason(String id) {
       return WorkspaceView.this.unavailableReason(id);
     }
@@ -2839,6 +2850,8 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
       inspector.refreshDrawingAvailability();
       view3d.renders().cameraHeldChanged();
       fillStatus();
+      // A review that opens or closes changes the Plan pane's next step.
+      refreshPlanLead();
       notifyCommandAvailability();
       stateChanged.run();
     }
@@ -3102,11 +3115,17 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     var solve = report == null ? null : report.standing();
     var recall = solve == null ? solves.rememberedSolve() : null;
     var availability = siteCommands.solveAvailability();
-    toolbar.solveStatus(
-        solve,
-        availability.blockedReason(report, recall),
-        availability.waitingForCheck(),
-        recall == null ? null : recall.name());
+    boolean waiting = availability.waitingForCheck();
+    var needed = solve == null ? availability.unselectedNeed() : null;
+    // A solve the design waits for comes before running the last one again. Its action says itself
+    // why it can't run.
+    if (needed != null) toolbar.solveStatus(null, null, waiting, needed);
+    else
+      toolbar.solveStatus(
+          solve,
+          availability.blockedReason(report, recall),
+          waiting,
+          recall == null ? null : WorkspaceToolbar.Unselected.last(recall.name()));
     if (localScene != null) localScene.solveStatus(solve);
     view3d.cellRoleNames(extensions.cellRoleNames(selectedComponent()));
   }
@@ -3537,9 +3556,23 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   private void operationChanged(OperationFollowThrough.State state) {
     if (dock instanceof DeskHooks desk) desk.operationChanged(state);
     if (!runs.verification().isCurrent(state)) return;
+    marks.buildChecked(state);
+    showBuiltWorld();
     runs.notices().changed(state);
     runs.last().checked(state);
     refreshCommandAvailability();
+  }
+
+  /// A check reads the world before the scene has drawn it, so the comparison of a verified build
+  /// stays until the scene says which world it drew.
+  private void showBuiltWorld() {
+    if (standInWorld != null) standInWorld.get().ifPresent(marks::worldDrawn);
+    else if (localScene != null) localScene.drawnWorld().ifPresent(marks::worldDrawn);
+  }
+
+  /// A test's answer to which world is drawn, since no scene draws one without an engine.
+  void drawnWorldForTest(Supplier<Optional<String>> world) {
+    standInWorld = world;
   }
 
   private void operationSaveNotice(SiteOperationVerification.Checkpoint checkpoint) {
@@ -4460,6 +4493,18 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     return null;
   }
 
+  /// What the Plan pane offers before a new plan. An agent turn is still writing, so nothing is
+  /// offered until it ends; then its changes are decided before what they need solved.
+  private @Nullable PlanStep stepBeforePlan() {
+    if (agent != null && agent.turnRunning()) return null;
+    var decision = proposals.decisionLabel();
+    if (decision != null)
+      return new PlanStep(
+          ProposalController.REVIEW, decision, "Decide the changes in Review first.");
+    var solve = siteCommands.solveAvailability().neededSolve();
+    return solve == null ? null : new PlanStep(solve.action(), solve.label(), null);
+  }
+
   /// Unsaved text is a change the facts read from disk have not seen.
   private boolean onlyPlanBuilt() {
     return savedArtifacts.facts().builtSince(inputs.used()) && !editor.hasUnsavedDesignFiles();
@@ -5043,6 +5088,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     if (messages != null) messages.refresh();
     if (inspector != null) inspector.refreshDrawingAvailability();
     if (tools != null) tools.layer().drawingInputChanged();
+    refreshPlanLead();
     notifyCommandAvailability();
     stateChanged.run();
   }
@@ -5071,7 +5117,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     }
 
     @Override
-    public boolean loadsModule(String name, String fingerprint, Consumer<Boolean> reply) {
+    public LoadChoice loadsModule(String name, String fingerprint, Consumer<LoadChoice> reply) {
       return dialogs.decideLoadModule(name, fingerprint, reply);
     }
 

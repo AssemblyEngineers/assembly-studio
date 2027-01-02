@@ -13,6 +13,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
@@ -22,6 +23,7 @@ import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.regex.Pattern;
 import org.assemblyengine.studio.agent.AgentProtocol.PermissionDecision;
 import org.assemblyengine.studio.agent.AgentProtocol.PermissionOption;
 import org.assemblyengine.studio.agent.AgentProtocol.PermissionRequest;
@@ -732,6 +734,160 @@ class AgentClientTest {
     }
   }
 
+  private static Map<String, Object> modes() {
+    return Map.of(
+        "id",
+        "mode",
+        "name",
+        "Mode",
+        "category",
+        "mode",
+        "type",
+        "select",
+        "currentValue",
+        "default",
+        "options",
+        List.of(
+            Map.of("value", "default", "name", "Manual"), Map.of("value", "auto", "name", "Auto")));
+  }
+
+  private static List<String> values(List<AgentProtocol.ConfigOption> options) {
+    return options.getFirst().choices().stream().map(AgentProtocol.ConfigChoice::value).toList();
+  }
+
+  /// The values of the mode offered by the session, by the reply to a choice and by an update, in
+  /// that order, of an agent that calls itself `name` and lists `auto` in all three.
+  private List<List<String>> modesOffered(String name) throws Exception {
+    var children = new ChildProcesses(ChildProcesses.Waits.DEFAULT);
+    var changed =
+        Map.of("sessionUpdate", "config_option_update", "configOptions", List.of(modes()));
+    var script =
+        miniAnswering(
+            Map.of("protocolVersion", 1, "agentInfo", Map.of("name", name, "version", "1")),
+            withOptions(modes()),
+            expect(
+                3,
+                "session/set_config_option",
+                Map.of("sessionId", "s", "configId", "mode", "value", "default")),
+            Map.of(
+                "send",
+                Map.of(
+                    "jsonrpc",
+                    "2.0",
+                    "method",
+                    "session/update",
+                    "params",
+                    Map.of("sessionId", "s", "update", changed))),
+            reply(3, Map.of("configOptions", List.of(modes()))));
+    try (var client =
+        start(
+            script,
+            children,
+            request -> CompletableFuture.completedFuture(PermissionDecision.cancel()),
+            new AtomicReference<>())) {
+      client.initialize().get(5, TimeUnit.SECONDS);
+      var updates = new LinkedBlockingQueue<Update>();
+      client.subscribe(updates::add);
+      var session = client.newSession().get(5, TimeUnit.SECONDS);
+      var after = client.setConfigOption(session, "mode", "default").get(5, TimeUnit.SECONDS);
+      var update =
+          assertInstanceOf(AgentProtocol.ConfigUpdate.class, updates.poll(5, TimeUnit.SECONDS));
+      return List.of(values(session.options()), values(after), values(update.options()));
+    } finally {
+      children.stopAll();
+    }
+  }
+
+  @Test
+  void theClaudeAdapterIsNotOfferedTheAutoModeThatThePolicyTurnsOff() throws Exception {
+    var manual = List.of("default");
+    assertEquals(
+        List.of(manual, manual, manual), modesOffered("@agentclientprotocol/claude-agent-acp"));
+  }
+
+  @Test
+  void anotherAgentKeepsItsOwnAutoMode() throws Exception {
+    var both = List.of("default", "auto");
+    assertEquals(List.of(both, both, both), modesOffered("another-agent"));
+  }
+
+  /// An option's id, its values and a refusal's reason are the agent's own text. Any of them can
+  /// name a person or a server or hold a key while looking like plain words.
+  @Test
+  void aRefusalIsLoggedWithoutAnyTextTheAgentWroteItself() throws Exception {
+    var children = new ChildProcesses(ChildProcesses.Waits.DEFAULT);
+    var known = "Cannot set permission mode to plan: auto mode disabled by settings";
+    var reasons =
+        List.of(
+            "User jsmith is not allowed to use plan mode",
+            "invalid password hunter2",
+            "API key abcd1234efgh5678 was refused",
+            "Cannot reach play2.local",
+            "Cannot reach buildbox",
+            "Cannot set permission mode to jsmith: auto mode disabled by settings",
+            known + " for jsmith");
+    var tail = new ArrayList<Map<String, Object>>();
+    tail.add(setting(3, "mode", "plan"));
+    tail.add(thrown(3, known));
+    for (int i = 0; i < reasons.size(); i++) {
+      tail.add(setting(4 + i, "mode", "plan"));
+      tail.add(thrown(4 + i, reasons.get(i)));
+    }
+    var named = 4 + reasons.size();
+    tail.add(setting(named, "play2.local", "buildbox"));
+    tail.add(
+        thrown(named, "Cannot set permission mode to buildbox: auto mode disabled by settings"));
+    @SuppressWarnings("unchecked")
+    var script = miniOpening(withOptions(THINKING), tail.toArray(Map[]::new));
+    try (var client =
+        start(
+            script,
+            children,
+            request -> CompletableFuture.completedFuture(PermissionDecision.cancel()),
+            new AtomicReference<>())) {
+      client.initialize().get(5, TimeUnit.SECONDS);
+      var session = client.newSession().get(5, TimeUnit.SECONDS);
+      var log = new CapturedLog();
+      for (int i = 0; i <= reasons.size(); i++)
+        assertRefused(client.setConfigOption(session, "mode", "plan"));
+      assertRefused(client.setConfigOption(session, "play2.local", "buildbox"));
+
+      var refused = "The agent refused to set mode to plan (code -32603), reason: ";
+      log.await(refused + known);
+      log.await(
+          "The agent refused to set [not logged] to [not logged] (code -32603), reason: [not"
+              + " logged]");
+      var deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+      while (log.text().split(Pattern.quote(refused + "[not logged]"), -1).length <= reasons.size()
+          && System.nanoTime() < deadline) Thread.sleep(10);
+      assertEquals(
+          reasons.size() + 1,
+          log.text().split(Pattern.quote(refused + "[not logged]"), -1).length,
+          log.text());
+      for (var secret : List.of("jsmith", "hunter2", "abcd1234efgh5678", "play2", "buildbox"))
+        assertFalse(log.text().contains(secret), log.text());
+    } finally {
+      children.stopAll();
+    }
+  }
+
+  private static void assertRefused(CompletableFuture<?> reply) {
+    assertThrows(ExecutionException.class, () -> reply.get(5, TimeUnit.SECONDS));
+  }
+
+  private static Map<String, Object> setting(int id, String option, String value) {
+    return expect(
+        id,
+        "session/set_config_option",
+        Map.of("sessionId", "s", "configId", option, "value", value));
+  }
+
+  private static Map<String, Object> thrown(int id, String details) {
+    var error =
+        Map.of("code", -32603, "message", "Internal error", "data", Map.of("details", details));
+    return Map.of("send", Map.of("jsonrpc", "2.0", "id", id, "error", error));
+  }
+
   @Test
   void aConfigOptionUpdateReachesListenersForTheCurrentSessionOnly() throws Exception {
     var children = new ChildProcesses(ChildProcesses.Waits.DEFAULT);
@@ -935,6 +1091,14 @@ class AgentClientTest {
   @SafeVarargs
   private final Path miniOpening(Map<String, Object> opened, Map<String, Object>... tail)
       throws Exception {
+    return miniAnswering(Map.of("protocolVersion", 1), opened, tail);
+  }
+
+  /// A script whose initialize answer is `initialized` and session/new answer is `opened`.
+  @SafeVarargs
+  private final Path miniAnswering(
+      Map<String, Object> initialized, Map<String, Object> opened, Map<String, Object>... tail)
+      throws Exception {
     var lines = new java.util.ArrayList<String>();
     lines.add(
         Json.encode(
@@ -953,7 +1117,7 @@ class AgentClientTest {
                     "clientInfo",
                     Map.of(
                         "name", "assembly-studio", "title", "Assembly Studio", "version", "1")))));
-    lines.add(Json.encode(reply(1, Map.of("protocolVersion", 1))));
+    lines.add(Json.encode(reply(1, initialized)));
     lines.add(Json.encode(expect(2, "session/new", sessionNew())));
     lines.add(Json.encode(reply(2, opened)));
     for (var entry : tail) lines.add(Json.encode(entry));

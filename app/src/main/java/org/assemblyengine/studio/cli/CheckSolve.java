@@ -49,7 +49,7 @@ public final class CheckSolve {
       var expected = GuardedReview.fingerprint(results);
       var request = GuardedReview.request(results, open);
       var process =
-          new ProcessRunner(1024 * 1024)
+          new ProcessRunner(ProcessRunner.EVENTS_LIMIT)
               .runWithInput(invocation, request.getBytes(StandardCharsets.UTF_8), world);
       if (process.lifecycle().releaseBlocked()) return UNAVAILABLE;
       return switch (process) {

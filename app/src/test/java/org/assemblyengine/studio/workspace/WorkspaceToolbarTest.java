@@ -275,7 +275,7 @@ class WorkspaceToolbarTest {
       var escape = KeyStroke.getKeyStroke("ESCAPE");
       assertNull(keys.get(escape));
 
-      toolbar.solveStatus(null, null, true, "grade");
+      toolbar.solveStatus(null, null, true, WorkspaceToolbar.Unselected.last("grade"));
       var waiting = named(toolbar, "workspaceSolveWait");
       assertTrue(waiting.isVisible());
       assertEquals("solve.cancel", solve.getClientProperty("studio.actionId"));
@@ -289,7 +289,7 @@ class WorkspaceToolbarTest {
               widget.getActionMap().get(keys.get(escape)), escape, pressed, solve, 0));
       assertEquals(List.of("solve.cancel", "solve.cancel"), invoked);
 
-      toolbar.solveStatus(null, null, false, "grade");
+      toolbar.solveStatus(null, null, false, WorkspaceToolbar.Unselected.last("grade"));
       assertFalse(waiting.isVisible());
       assertNull(keys.get(escape));
       assertEquals("Solve grade", solve.getText());

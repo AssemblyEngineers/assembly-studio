@@ -12,6 +12,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.TreeMap;
 import java.util.regex.Pattern;
+import org.assemblyengine.studio.agent.AgentProtocol.ConfigOption;
 import org.assemblyengine.studio.artifacts.WorldFormat;
 import org.assemblyengine.studio.contracts.NewerWorld;
 import org.assemblyengine.studio.json.Json;
@@ -47,6 +48,11 @@ public final class AgentPolicy {
   /// Names a deny rule refuses a command under, whatever folder the program is in: the engine's
   /// `ae`, and the `assembly` name some installs give it.
   private static final List<String> PROGRAMS = List.of("ae", "assembly");
+
+  /// The name the Claude adapter reports for itself. It builds its list of modes from settings
+  /// files alone, so it offers auto mode although the `disableAutoMode` this policy sends makes
+  /// Claude Code refuse it.
+  private static final String CLAUDE_ADAPTER = "@agentclientprotocol/claude-agent-acp";
 
   /// A path that a Bash rule can name as written: the agent writes it unquoted, and no character in
   /// it is a wildcard of the rule.
@@ -294,6 +300,30 @@ public final class AgentPolicy {
   /// and its folder can be opened to the agent's commands.
   boolean engineRunsUnasked() {
     return engine.isPresent() && !engineShut && PLAIN.matcher(engine.get().toString()).matches();
+  }
+
+  /// The options without the modes this policy turns off and the adapter lists anyway, so that no
+  /// mode is offered that would be refused. Another agent may have an `auto` mode of its own, which
+  /// stays.
+  ///
+  /// @param adapter the name the agent reported for itself
+  static List<ConfigOption> offered(String adapter, List<ConfigOption> options) {
+    if (!adapter.equals(CLAUDE_ADAPTER)) return options;
+    return options.stream().map(AgentPolicy::withoutTurnedOffModes).toList();
+  }
+
+  private static ConfigOption withoutTurnedOffModes(ConfigOption option) {
+    if (!option.category().equals("mode")) return option;
+    var choices =
+        option.choices().stream().filter(choice -> !choice.value().equals("auto")).toList();
+    return new ConfigOption(
+        option.id(),
+        option.name(),
+        option.category(),
+        option.type(),
+        option.currentValue(),
+        choices,
+        option.moreChoices());
   }
 
   /// The `_meta` of `session/new`.

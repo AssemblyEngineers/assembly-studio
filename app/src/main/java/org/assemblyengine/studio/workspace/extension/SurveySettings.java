@@ -8,6 +8,7 @@ import java.util.Optional;
 import java.util.TreeMap;
 import java.util.regex.Pattern;
 import org.assemblyengine.studio.serve.JobClient;
+import org.assemblyengine.studio.serve.ResourceIds;
 import org.jspecify.annotations.Nullable;
 
 /// The settings a module gives a survey, held to what the survey declares before anything starts.
@@ -16,8 +17,6 @@ final class SurveySettings {
   private static final Pattern WHOLE = Pattern.compile("0|-?[1-9][0-9]*");
   private static final Pattern EXACT = Pattern.compile("(0|-?[1-9][0-9]*)(?:/([1-9][0-9]*))?");
   private static final Pattern NAME = Pattern.compile("[a-z][a-z0-9_]*");
-  private static final Pattern RESOURCE = Pattern.compile("[a-z0-9_.-]+:[a-z0-9_./-]+");
-  private static final int LONGEST_RESOURCE = 256;
 
   private SurveySettings() {}
 
@@ -76,10 +75,7 @@ final class SurveySettings {
           setting.words().contains(value)
               ? null
               : "must be one of " + String.join(", ", setting.words());
-      case "RESOURCE_ID" ->
-          value.length() <= LONGEST_RESOURCE && RESOURCE.matcher(value).matches()
-              ? null
-              : "must be a resource id, such as minecraft:stone";
+      case "RESOURCE_ID" -> ResourceIds.valid(value) ? null : ResourceIds.RULE;
       case "NAME" ->
           NAME.matcher(value).matches()
               ? null

@@ -16,7 +16,7 @@ import org.jspecify.annotations.Nullable;
 
 /** Runs only the fixed apply dry-run command; it does not authorize apply. */
 public final class ApplyDryRun {
-  private final ProcessRunner runner = new ProcessRunner(1024 * 1024);
+  private final ProcessRunner runner = new ProcessRunner(ProcessRunner.EVENTS_LIMIT);
 
   public static Invocation invocation(
       Path executable, Path site, Path config, String server, String plan) {

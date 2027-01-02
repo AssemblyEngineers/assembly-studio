@@ -446,6 +446,7 @@ public final class Actions {
         "alt shift 4",
         "alt shift 4",
         "diff marks fade dim world");
+    addLocal("scene.close-comparison", "Close comparison", "plan diff before after");
     addKeyedLocal(
         "scene.toggle-findings", "Show or hide finding markers", "alt meta 4", "ctrl alt 4");
     addKeyedLocal("scene.show-finding", "Go to finding in 3D", "alt meta 5", "ctrl alt 5");

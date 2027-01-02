@@ -203,7 +203,30 @@ public final class AgentProtocol {
     public @Nullable Object data() {
       return data;
     }
+
+    /// Why the agent refused, in its own words, or empty when it gave no reason. An adapter that
+    /// throws answers with one of the protocol's stock messages, which says nothing, and puts what
+    /// it threw in `details`.
+    public Optional<AgentSaid> reason() {
+      if (data instanceof Map<?, ?> map
+          && map.get("details") instanceof String details
+          && !details.isBlank()) return Optional.of(AgentSaid.of(details));
+      var message = getMessage();
+      if (message == null || message.isBlank() || STOCK_MESSAGES.contains(message))
+        return Optional.empty();
+      return Optional.of(AgentSaid.of(message));
+    }
   }
+
+  /// The messages JSON-RPC gives its error codes, which name the kind of error and no cause.
+  private static final List<String> STOCK_MESSAGES =
+      List.of(
+          "Parse error",
+          "Invalid Request",
+          "Invalid request",
+          "Method not found",
+          "Invalid params",
+          "Internal error");
 
   private static String cut(String message) {
     int end = AgentLimits.TEXT;

@@ -12,7 +12,7 @@ import org.jspecify.annotations.Nullable;
 
 /** Runs a local check against stored evidence through the bounded process adapter. */
 public final class CheckEvidence {
-  private final ProcessRunner runner = new ProcessRunner(1024 * 1024);
+  private final ProcessRunner runner = new ProcessRunner(ProcessRunner.EVENTS_LIMIT);
 
   public static Invocation invocation(Path executable, Path site, String receipt, String snapshot) {
     CheckEvents.validateReceipt(receipt);

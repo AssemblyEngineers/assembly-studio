@@ -15,6 +15,7 @@ import java.awt.event.MouseEvent;
 import java.awt.image.BufferedImage;
 import java.beans.PropertyChangeEvent;
 import java.io.IOException;
+import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Proxy;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -624,6 +625,38 @@ class LocalSceneTest {
   }
 
   // ---- the streamer's life ----
+
+  private Optional<String> drawnWorld() {
+    var read = new AtomicReference<Optional<String>>();
+    try {
+      SwingUtilities.invokeAndWait(() -> read.set(scene.drawnWorld()));
+    } catch (InterruptedException | InvocationTargetException failure) {
+      throw new AssertionError(failure);
+    }
+    return read.get();
+  }
+
+  @Test
+  void theSceneSaysWhichWorldItDrewOnlyOnceItHasOpenedIt() throws Exception {
+    var first = "1".repeat(64);
+    var second = "2".repeat(64);
+    var heads = Files.createDirectories(temp.resolve("site/.ae/snapshots"));
+    Files.writeString(heads.resolve(first + ".json"), snapshotHead);
+    Files.writeString(heads.resolve(second + ".json"), snapshotHead);
+    context.set(selected(first));
+    start(Optional.of(ARCHIVE));
+    await(() -> drawnWorld().equals(Optional.of(first)));
+
+    var drawn = new CopyOnWriteArrayList<Optional<String>>();
+    context.set(selected(second));
+    SwingUtilities.invokeAndWait(() -> {
+      scene.onWorldDrawn(() -> drawn.add(scene.drawnWorld()));
+      scene.reconcile();
+      assertEquals(Optional.empty(), scene.drawnWorld(), "the new world is still opening");
+    });
+    await(() -> drawn.contains(Optional.of(second)));
+    assertFalse(drawn.contains(Optional.of(first)));
+  }
 
   @Test
   void theStreamerIsReplacedWhenTheSnapshotOrTheArchiveChangesAndClosedWithTheScene()

@@ -9,6 +9,7 @@ import java.util.function.Consumer;
 import java.util.function.Predicate;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.artifacts.PlanCellFiles;
+import org.assemblyengine.studio.artifacts.SiteArtifacts;
 import org.assemblyengine.studio.findings.Findings;
 import org.assemblyengine.studio.findings.Findings.Finding;
 import org.assemblyengine.studio.view3d.Camera;
@@ -22,6 +23,7 @@ import org.assemblyengine.studio.view3d.View3dPane;
 import org.assemblyengine.studio.view3d.ViewMode;
 import org.assemblyengine.studio.workspace.editor.DiagnosticLocation;
 import org.assemblyengine.studio.workspace.site.SiteScope;
+import org.assemblyengine.studio.workspace.worldchange.OperationFollowThrough;
 import org.jspecify.annotations.Nullable;
 
 /// The plan and finding layers of the 3D view, joined to the rest of the workspace: the plan chosen
@@ -70,7 +72,18 @@ public final class SceneMarks {
   private @Nullable String lastPlan;
   // What a review of a proposal says about the cells it draws, or null.
   private @Nullable String reviewText;
+  // A verified build whose world the scene has yet to draw.
+  private @Nullable Built awaited;
+  // The last verified build whose comparison was left, so that a second check of it leaves a
+  // comparison opened since alone.
+  private @Nullable Built left;
+  // The plan whose comparison a verified build switched off, until the layer is switched again.
+  private @Nullable String putAway;
+  private Consumer<@Nullable String> putAwayChanged = id -> {};
+  private Consumer<String> openPlan = id -> {};
   private boolean closed;
+
+  private record Built(String plan, String world) {}
 
   private static final class PlanLoad {
     final SiteScope scope;
@@ -109,6 +122,17 @@ public final class SceneMarks {
 
   public void onShowPlan(Runnable action) {
     showPlan = action;
+  }
+
+  /// Takes the plan whose comparison is switched on again after the layer has let the plan go.
+  public void onPlanWanted(Consumer<String> open) {
+    openPlan = open;
+  }
+
+  /// Tells `listener` which plan's comparison a verified build has switched off, or null once the
+  /// layer has been switched again.
+  public void onPutAway(Consumer<@Nullable String> listener) {
+    putAwayChanged = listener;
   }
 
   public @Nullable String findingSourceUnavailable() {
@@ -169,6 +193,11 @@ public final class SceneMarks {
     // A report about the last plan's cells says nothing about this one's.
     if (lastPlan != null && !lastPlan.equals(id)) forgetUnlisted();
     lastPlan = id;
+    // A build switched the layer off for its own plan. Another plan has not been built.
+    if (putAway != null && !putAway.equals(id)) {
+      plan.setVisible(true);
+      putAway(null);
+    }
     var load = new PlanLoad(scope, id, madeFrom, isDrawn(madeFrom));
     planLoad = load;
     plan.load(label(id), () -> read(load));
@@ -237,6 +266,8 @@ public final class SceneMarks {
   /// Shows or hides the plan's cells and the finding markers, as a remembered view has them.
   void restoreLayers(boolean planShown, boolean findingsShown) {
     if (closed) return;
+    awaited = null;
+    putAway(null);
     plan.setVisible(planShown);
     markers.setVisible(findingsShown);
     note();
@@ -247,6 +278,12 @@ public final class SceneMarks {
     return plan.isVisible();
   }
 
+  /// Whether the view to remember has the plan's cells shown. A verified build switching them off
+  /// is not a choice to keep for next time.
+  boolean planRemembered() {
+    return plan.isVisible() || putAway != null;
+  }
+
   /// Whether the finding markers are shown.
   public boolean findingsVisible() {
     return markers.isVisible();
@@ -254,8 +291,75 @@ public final class SceneMarks {
 
   /// Shows or hides the plan's cells.
   public void togglePlan() {
+    var wanted = putAway;
+    awaited = null;
+    putAway(null);
     plan.setVisible(!plan.isVisible());
     note();
+    // What a build switched off can outlast the plan the layer held, and an empty layer compares
+    // nothing, so that plan is opened again.
+    if (wanted != null && (planLoad == null || !planLoad.id.equals(wanted)))
+      openPlan.accept(wanted);
+  }
+
+  /// Takes where the check of an Apply or Roll back stands. An Apply that checked out ends the
+  /// comparison once the scene draws the world that was checked. A Roll back brings it back.
+  public void buildChecked(OperationFollowThrough.State state) {
+    var operation = state.operation();
+    var id = operation.plan();
+    var world = SiteArtifacts.digest(state.snapshot());
+    awaited = null;
+    if (!operation.apply()) {
+      rolledBack(id);
+      return;
+    }
+    if (state.phase() != OperationFollowThrough.Phase.MATCH) return;
+    if (id == null || world == null) return;
+    var built = new Built(id, world);
+    if (!built.equals(left)) awaited = built;
+  }
+
+  /// A rolled back plan can be built again, so what its build switched off comes back. A layer a
+  /// person switched off themselves is not in that state and stays off.
+  private void rolledBack(@Nullable String id) {
+    // The same build made again reaches the same world, and is to be left again.
+    if (left != null && left.plan().equals(id)) left = null;
+    if (putAway == null || !putAway.equals(id)) return;
+    plan.setVisible(true);
+    putAway(null);
+    note();
+  }
+
+  /// The scene has drawn the world snapshot with the digest `world`.
+  public void worldDrawn(String world) {
+    var built = awaited;
+    if (closed || built == null || !built.world().equals(world)) return;
+    awaited = null;
+    var open = planLoad;
+    if (!plan.isVisible() || open == null || !open.id.equals(built.plan())) return;
+    left = built;
+    closeComparison();
+  }
+
+  /// Takes the comparison of the plan the view holds off it, and no other: the next plan opened is
+  /// drawn, and this one can be shown again.
+  public void closeComparison() {
+    var open = planLoad;
+    if (!plan.isVisible() || open == null) return;
+    plan.setVisible(false);
+    putAway(open.id);
+    note();
+  }
+
+  /// Why there is no comparison to close, or null.
+  public @Nullable String closeComparisonUnavailable() {
+    return plan.isVisible() && planLoad != null ? null : "No comparison is open.";
+  }
+
+  private void putAway(@Nullable String id) {
+    if (Objects.equals(id, putAway)) return;
+    putAway = id;
+    putAwayChanged.accept(id);
   }
 
   // ---- review ----

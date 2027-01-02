@@ -14,6 +14,10 @@ final class StudioLogProgram {
     StudioLog.start();
     if (args[0].equals("prints")) print();
     if (args[0].equals("stalls")) stall();
+    if (args[0].equals("launches")) {
+      StudioDiagnostics.start();
+      System.exit(0);
+    }
     if (!args[0].equals("events")) throw new IllegalStateException("no first window");
     SwingUtilities.invokeLater(() -> {
       throw new IllegalStateException("no first window");

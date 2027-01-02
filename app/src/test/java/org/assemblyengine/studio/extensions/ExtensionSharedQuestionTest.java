@@ -80,8 +80,8 @@ class ExtensionSharedQuestionTest {
   private static final class Question {
     private final HeldQuestion held = new HeldQuestion();
     // Only the EDT touches the rest.
-    private Consumer<Boolean> reply;
-    private boolean returns = true;
+    private Consumer<LoadChoice> reply;
+    private LoadChoice returns = LoadChoice.LOAD;
     private Runnable beforeReturn = () -> {};
     private boolean returned;
   }
@@ -702,6 +702,29 @@ class ExtensionSharedQuestionTest {
     assertEquals(true, saved().get(YEW));
   }
 
+  @Test
+  void aQuestionClosedWithoutAChoiceIsNotRememberedAndTheNextOpenAsksAgain() throws Exception {
+    var one = open("one", YEW);
+    awaitAsked("one " + YEW);
+    var two = open("two", YEW, SAVED);
+    awaitLoaded(two, SAVED);
+    dismiss("one " + YEW);
+    finish(one);
+    finish(two);
+    assertEquals(List.of(), loaded(one));
+    assertEquals(List.of(SAVED), loaded(two));
+    assertFalse(saved().containsKey(YEW), "nothing was chosen");
+    assertEquals(unavailable(YEW, Recovery.REOPEN_SITE), unavailable(one));
+    assertEquals(unavailable(YEW, Recovery.REOPEN_SITE), unavailable(two));
+
+    var three = open("three", YEW);
+    awaitAsked("three " + YEW);
+    click("three " + YEW, true);
+    finish(three);
+    assertEquals(List.of(YEW), loaded(three));
+    assertEquals(true, saved().get(YEW));
+  }
+
   private Window open(String title, String... extensions) throws Exception {
     return open(title, new ExtensionConsent(state().resolve("extension-consent")), extensions);
   }
@@ -760,8 +783,19 @@ class ExtensionSharedQuestionTest {
   private void click(String key, boolean allowed) throws Exception {
     edt(() -> {
       var question = question(key);
-      question.returns = !allowed;
-      question.reply.accept(allowed);
+      question.returns = LoadChoice.of(!allowed);
+      question.reply.accept(LoadChoice.of(allowed));
+      return null;
+    });
+    question(key).held.answer();
+  }
+
+  /// Closes the question as Escape does, without either of its buttons.
+  private void dismiss(String key) throws Exception {
+    edt(() -> {
+      var question = question(key);
+      question.returns = LoadChoice.NONE;
+      question.reply.accept(LoadChoice.NONE);
       return null;
     });
     question(key).held.answer();
@@ -770,7 +804,7 @@ class ExtensionSharedQuestionTest {
   /// Closes a dialog that replied nothing, so that `allowed` is what its call returns.
   private void closeWithoutReply(String key, boolean allowed) throws Exception {
     edt(() -> {
-      question(key).returns = allowed;
+      question(key).returns = LoadChoice.of(allowed);
       return null;
     });
     question(key).held.answer();

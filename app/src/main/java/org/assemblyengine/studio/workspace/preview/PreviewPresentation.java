@@ -45,7 +45,7 @@ public record PreviewPresentation(
         new SiteState.Layers(
             localScene == null || localScene.worldShown(),
             localScene == null || localScene.designShown(),
-            marks.planVisible(),
+            marks.planRemembered(),
             marks.findingsVisible(),
             layers.review().isVisible());
     return base.withView(view).withLayers(shown);

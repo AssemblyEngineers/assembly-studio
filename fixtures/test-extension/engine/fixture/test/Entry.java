@@ -26,12 +26,17 @@ public final class Entry implements Component {
     registry.elementKind(link());
     registry.elementKind(span());
     registry.elementKind(deck());
+    var block = new Member(new Name("block"), Member.Type.RESOURCE_ID);
+    var edge = new Member(new Name("edge"), Member.Type.RESOURCE_ID);
     registry.settings(
         new SettingsDeclaration(
             new Name("test_settings"),
             List.of(
                 Member.number(new Name("scale")),
-                Member.choice(new Name("finish"), "rough", "smooth"))));
+                Member.choice(new Name("finish"), "rough", "smooth"),
+                // A row of these lists is not valid until each of its members has a value.
+                Member.optional(Member.records(new Name("extras"), block)),
+                Member.optional(Member.records(new Name("trims"), block, edge)))));
   }
 
   private static ElementKind piece() {

@@ -80,6 +80,159 @@ class RealInspectorFormTest {
     }
   }
 
+  @Test
+  void rowsWithRequiredFieldsAreAddedFilledInChangedAndRemovedWithoutAnIncompleteSave()
+      throws Exception {
+    var ae = RUNTIME.resolve("ae");
+    assumeTrue(Files.isExecutable(ae), "pinned runtime absent at " + ae);
+    var root = WorldServeFixture.convert(ae, buildSite());
+    var file = root.resolve("bay/settings.ae");
+    var before = Files.readString(file);
+    var site = DemoSite.openWorld(WorldServeFixture.scope(ae, root).inspection());
+    try (var server = WorldServeFixture.connect(ae, root)) {
+      for (var each : List.of(Path.of("world.ae"), Path.of("bay/assembly.ae")))
+        server.openDocument(each, Files.readString(root.resolve(each)));
+      var page = new SettingsForm(site, server);
+      page.read();
+
+      page.choose("extras");
+      page.press("add-extras");
+      assertEquals(before, Files.readString(file), "An unfinished row writes nothing.");
+      page.type("field-extras-0-block", "minecraft:stone");
+      assertTrue(Files.readString(file).contains("block = \"minecraft:stone\""));
+      page.type("field-extras-0-block", "minecraft:dirt");
+      var oneRow = Files.readString(file);
+      assertTrue(oneRow.contains("block = \"minecraft:dirt\""));
+      assertFalse(oneRow.contains("minecraft:stone"));
+
+      page.press("add-extras");
+      assertEquals(oneRow, Files.readString(file));
+      page.press("remove-extras-1");
+      assertEquals(oneRow, Files.readString(file));
+
+      page.choose("trims");
+      page.press("add-trims");
+      page.type("field-trims-0-block", "minecraft:stone");
+      assertEquals(oneRow, Files.readString(file), "The second field is still missing.");
+      page.type("field-trims-0-edge", "minecraft:andesite");
+      var both = Files.readString(file);
+      assertTrue(both.contains("edge = \"minecraft:andesite\""));
+      page.press("remove-trims-0");
+      assertFalse(Files.readString(file).contains("andesite"));
+      assertEquals(List.of(), page.refusals);
+    }
+  }
+
+  /// The form of Assembly settings over a real engine. Each save is printed, applied and read back
+  /// before the next step, as the page does it.
+  private static final class SettingsForm {
+    private final DemoSite site;
+    private final LanguageServer server;
+    private final WorkspaceClient client;
+    private final List<String> refusals = new java.util.ArrayList<>();
+    private final java.util.concurrent.atomic.AtomicReference<MemberForm> form =
+        new java.util.concurrent.atomic.AtomicReference<>();
+    private CompletableFuture<Boolean> save;
+
+    SettingsForm(DemoSite site, LanguageServer server) {
+      this.site = site;
+      this.server = server;
+      client = new WorkspaceClient(ServeChannel.over(server));
+    }
+
+    void read() throws Exception {
+      EngineWaits.await(
+          server,
+          () ->
+              server.completedDesignCheck().filter(LanguageServer.DesignCheck::bound).isPresent()
+                  && server.designCurrent(),
+          "the design to bind");
+      var group = client.settings().get(30, TimeUnit.SECONDS).groups().getFirst();
+      SwingUtilities.invokeAndWait(() -> {
+        StudioTheme.install(Theme.DARK);
+        form.set(
+            MemberForm.siteSettings(
+                group.members(),
+                new MemberForm.References(List.of()),
+                null,
+                (name, next, current, done) -> submit(group.group(), name, next, done),
+                id -> form.get().runAction(id),
+                MemberPresentation.from(group),
+                group.effective(),
+                List.of(),
+                (values, current, done) -> {
+                  throw new AssertionError("The group has no required setting.");
+                },
+                null,
+                form.get(),
+                true));
+      });
+    }
+
+    private void submit(
+        String group,
+        String name,
+        Optional<org.assemblyengine.studio.serve.MemberValue> next,
+        java.util.function.Consumer<MemberForm.Submission> done) {
+      var saved = new CompletableFuture<Boolean>();
+      save = saved;
+      client
+          .print(
+              new WorkspaceClient.PrintRequest(
+                  new WorkspaceClient.GroupTarget(group), name, next, Optional.empty()))
+          .thenApplyAsync(result ->
+              new WorkspaceEditApplier(site, path -> Optional.empty(), new java.util.HashSet<>())
+                  .apply(result.edit()))
+          .whenComplete((outcome, failure) ->
+              SwingUtilities.invokeLater(() -> {
+                boolean applied = outcome instanceof WorkspaceEditApplier.Applied;
+                if (!applied) refusals.add(name + " " + next + ": " + outcome + " " + failure);
+                done.accept(
+                    applied ? MemberForm.Submission.APPLIED : MemberForm.Submission.NOT_APPLIED);
+                saved.complete(applied);
+              }));
+    }
+
+    private void step(Runnable action) throws Exception {
+      save = null;
+      SwingUtilities.invokeAndWait(action);
+      // A held edit rebuilds the rows on the next turn.
+      SwingUtilities.invokeAndWait(() -> {});
+      if (save == null) return;
+      assertTrue(save.get(30, TimeUnit.SECONDS), () -> String.join("\n", refusals));
+      server.watchedFilesChanged();
+      read();
+    }
+
+    void choose(String setting) throws Exception {
+      step(() -> {
+        named(form.get(), "addSiteSetting", javax.swing.AbstractButton.class).doClick(0);
+        var search = named(form.get(), "settingSearch", JTextField.class);
+        search.setText(setting);
+        named(form.get(), "unsetSettings", javax.swing.JList.class).setSelectedIndex(0);
+        search.getActionMap().get("ENTER").actionPerformed(null);
+      });
+    }
+
+    void press(String name) throws Exception {
+      step(() -> {
+        var button = named(form.get(), name, javax.swing.AbstractButton.class);
+        assertNotNull(button, name);
+        assertTrue(button.isEnabled(), name);
+        button.doClick(0);
+      });
+    }
+
+    void type(String name, String text) throws Exception {
+      step(() -> {
+        var field = named(form.get(), name, JTextField.class);
+        assertNotNull(field, name);
+        field.setText(text);
+        field.postActionEvent();
+      });
+    }
+  }
+
   private Path buildSite() throws Exception {
     var site = temporary.resolve("site");
     var log = temporary.resolve("build.log");

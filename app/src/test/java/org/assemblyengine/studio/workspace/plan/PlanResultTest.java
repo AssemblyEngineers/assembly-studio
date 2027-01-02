@@ -20,6 +20,7 @@ import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.Banner;
 import org.assemblyengine.studio.workspace.worldchange.WorldChangeResult;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 
@@ -37,6 +38,10 @@ class PlanResultTest {
               + " Open the check in Run for the cells.",
           "view.runs",
           "Open Run");
+
+  private static final WorldChangeResult CHECKED =
+      new WorldChangeResult(
+          APPLIED, Banner.Kind.INFO, "Applied and checked", "The world matches.", null, null);
 
   private static Component named(Container root, String name) {
     for (var child : root.getComponents()) {
@@ -64,6 +69,38 @@ class PlanResultTest {
   private static void layout(Container part) {
     part.doLayout();
     for (var child : part.getComponents()) if (child instanceof Container next) layout(next);
+  }
+
+  @Test
+  void theOfferFollowsThePlanPutAwayWhateverTheResult() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var pane = new PlanPane(SITE, plan -> {});
+      var dispatched = new ArrayList<String>();
+      pane.attachActions(recording(dispatched));
+      pane.showPlan(APPLIED, PlanInspection.inspect(SITE, APPLIED));
+      var compare = (JButton) named(pane, "selectedPlanComparison");
+      var row = compare.getParent();
+      assertFalse(row.isVisible());
+
+      pane.comparisonPutAway(APPLIED);
+      assertTrue(row.isVisible(), "a plan closed from the bar has no build result");
+      assertEquals("Show comparison", compare.getText());
+      compare.doClick(0);
+      assertEquals(List.of("scene.toggle-plan"), dispatched);
+
+      pane.result(
+          new WorldChangeResult(
+              OTHER, Banner.Kind.INFO, "Rolled back", "The world matches.", null, null));
+      assertTrue(row.isVisible(), "the last result is about another plan");
+      pane.showPlan(OTHER, PlanInspection.inspect(SITE, OTHER));
+      assertFalse(row.isVisible(), "the comparison put away is another plan's");
+      pane.showPlan(APPLIED, PlanInspection.inspect(SITE, APPLIED));
+      assertTrue(row.isVisible());
+
+      pane.comparisonPutAway(null);
+      assertFalse(row.isVisible());
+    });
   }
 
   @ParameterizedTest

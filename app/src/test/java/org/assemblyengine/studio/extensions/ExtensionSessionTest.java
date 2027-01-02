@@ -404,7 +404,7 @@ class ExtensionSessionTest {
                       }
                     });
                     loop.enter();
-                    return true;
+                    return LoadChoice.LOAD;
                   },
                   notices::add,
                   notices::add);
@@ -444,7 +444,7 @@ class ExtensionSessionTest {
               temporary.resolve("state"),
               (name, fingerprint, reply) -> {
                 asks.incrementAndGet();
-                return true;
+                return LoadChoice.LOAD;
               },
               notices::add,
               notices::add);

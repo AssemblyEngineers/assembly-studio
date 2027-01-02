@@ -7,11 +7,13 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.DisabledOnOs;
 import org.junit.jupiter.api.condition.EnabledOnOs;
 import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.io.TempDir;
@@ -55,6 +57,31 @@ class StudioLogTest {
     }
     assertTrue(log.contains("Studio launch pid="), log);
     assertFalse(log.contains("blocksOver16ms"), log);
+  }
+
+  @Test
+  @DisabledOnOs(OS.WINDOWS)
+  void anAppInsideTheHomeFolderIsLoggedWithoutTheNameOfThatFolder() throws Exception {
+    // The system reports a program's real path, and a temporary folder can be behind a link.
+    home = home.toRealPath();
+    var installed = Path.of(System.getProperty("java.home"));
+    var app = home.resolve("Applications/Assembly Studio.app/Contents/Home");
+    Files.createDirectories(app.resolve("bin"));
+    for (var part : List.of("lib", "conf")) {
+      Files.createSymbolicLink(app.resolve(part), installed.resolve(part));
+    }
+    var program = app.resolve("bin/java");
+    Files.copy(installed.resolve("bin/java"), program, StandardCopyOption.COPY_ATTRIBUTES);
+    var command = new ArrayList<>(java("launches"));
+    command.set(0, program.toString());
+
+    var ended = run(Map.of(), command);
+
+    assertEquals(0, ended.exit(), ended.errors());
+    var log = log();
+    var shown = " java=~/Applications/Assembly Studio.app/Contents/Home/bin/java ";
+    assertTrue(log.contains(shown), log);
+    assertFalse(log.contains(home.toString()), log);
   }
 
   @Test

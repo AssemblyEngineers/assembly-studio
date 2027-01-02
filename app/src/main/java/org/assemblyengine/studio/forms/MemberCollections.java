@@ -66,6 +66,19 @@ final class MemberCollections {
     return new MemberValue.PositionsValue(next);
   }
 
+  static boolean isList(@Nullable MemberValue value) {
+    return value instanceof MemberValue.RecordsValue
+        || value instanceof MemberValue.ElementsValue
+        || value instanceof MemberValue.PositionsValue;
+  }
+
+  /// Whether a row's required field still waits for the person.
+  static boolean empty(@Nullable MemberValue value) {
+    return !complete(value)
+        || value instanceof MemberValue.PropertiesValue properties
+            && properties.entries().isEmpty();
+  }
+
   static boolean complete(@Nullable MemberValue value) {
     return switch (value) {
       case null -> false;

@@ -175,7 +175,10 @@ class SolvePreviewTest {
       var card = card();
       assertEquals(List.of("bridge", "trunk", "cut"), labels(card, "solvePreviewElement"));
       assertEquals(
-          List.of("Waiting for another solve", "Changed since the last solve", "Needs solve"),
+          List.of(
+              "Waiting for another solve",
+              "The design or the ground changed since the last solve",
+              "Needs solve"),
           labels(card, "solvePreviewElementReason"));
       assertEquals(SHOWN, command(card));
       assertTrue(find(card, "solveCommandPreview").getParent().getParent().isVisible());
@@ -205,7 +208,10 @@ class SolvePreviewTest {
       var card = card();
       assertEquals(List.of("trunk", "bridge", "cut"), labels(card, "solvePreviewElement"));
       assertEquals(
-          List.of("Changed since the last solve", "Waiting for another solve", "Needs solve"),
+          List.of(
+              "The design or the ground changed since the last solve",
+              "Waiting for another solve",
+              "Needs solve"),
           labels(card, "solvePreviewElementReason"));
       assertEquals(List.of(), labels(card, "solvePreviewElementProblem"));
       assertEquals(
@@ -632,7 +638,8 @@ class SolvePreviewTest {
       content.set(previewOf(explained("branch")));
       preview.refresh();
       assertEquals(
-          List.of("Changed since the last solve"), labels(card(), "solvePreviewElementReason"));
+          List.of("The design or the ground changed since the last solve"),
+          labels(card(), "solvePreviewElementReason"));
       assertConfirmation();
       start(mouse);
     });
@@ -653,7 +660,11 @@ class SolvePreviewTest {
 
   private static SolveContent.Row explained(String name) {
     return new SolveContent.Row(
-        name, "Changed since the last solve", "The solved data is stale.", false, null);
+        name,
+        "The design or the ground changed since the last solve",
+        "The solved data is stale.",
+        false,
+        null);
   }
 
   private static SolveContent previewOf(SolveContent.Row row) {

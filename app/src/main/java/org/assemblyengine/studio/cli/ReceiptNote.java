@@ -20,7 +20,7 @@ public final class ReceiptNote {
   private static final Pattern INSPECTOR_NAME = Pattern.compile("[a-z][a-z0-9_-]{0,63}");
   private static final String UNCERTAIN =
       "The local inspection record may have been partially changed. Inspect it before retrying.";
-  private final ProcessRunner runner = new ProcessRunner(1024 * 1024);
+  private final ProcessRunner runner = new ProcessRunner(ProcessRunner.EVENTS_LIMIT);
 
   private final List<Render> reviewed;
 

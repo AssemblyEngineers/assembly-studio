@@ -14,6 +14,7 @@ import java.util.Map;
 import javax.swing.AbstractButton;
 import javax.swing.ButtonGroup;
 import javax.swing.JButton;
+import javax.swing.JComponent;
 import javax.swing.JLabel;
 import javax.swing.JToggleButton;
 import org.assemblyengine.studio.actions.Actions;
@@ -25,7 +26,7 @@ import org.assemblyengine.studio.ui.Ui;
 import org.assemblyengine.studio.view3d.PlanChangesView.Side;
 
 /// The bar that floats over the 3D view while a plan or a review is open: the side that shows, the
-/// steps through its changes and whether they are highlighted.
+/// steps through its changes and whether they are highlighted. Over a plan it can also be closed.
 ///
 /// In a narrow view it lets go of the highlight switch first and then the count. Both stay in the
 /// Preview menu and the command palette.
@@ -38,7 +39,8 @@ final class PlanChangesBar extends StudioPanel {
   private final JToggleButton highlight =
       Buttons.quietToggle("Highlight changes", Buttons.Height.COMPACT);
 
-  PlanChangesBar(PlanChangesView view) {
+  /// @param closable whether the bar offers to end the comparison
+  PlanChangesBar(PlanChangesView view, boolean closable) {
     super(new BorderLayout(StudioTheme.px("space-12"), 0));
     this.view = view;
     setName("planChangesBar");
@@ -64,9 +66,27 @@ final class PlanChangesBar extends StudioPanel {
     highlight.addActionListener(event -> view.toggleHighlight());
     add(shown, BorderLayout.WEST);
     add(Ui.row(StudioTheme.px("space-4"), previous, count, next), BorderLayout.CENTER);
-    add(highlight, BorderLayout.EAST);
+    add(closable ? highlightAndClose() : highlight, BorderLayout.EAST);
     // Without a listener of its own a press between the buttons would reach the scene below.
     addMouseListener(new MouseAdapter() {});
+  }
+
+  private JComponent highlightAndClose() {
+    var close = Buttons.quiet(Icons.get("close"), "Close comparison", Buttons.Height.COMPACT);
+    close.setName("planChangesClose");
+    close.putClientProperty("studio.actionId", "scene.close-comparison");
+    // Closing has no keys of its own, so the tooltip gives those of the whole layer.
+    close.setToolTipText(
+        "Close comparison. "
+            + Actions.get("scene.toggle-plan").keyText()
+            + " hides plan changes for every plan.");
+    close.addActionListener(event -> view.dismiss());
+    // Not Ui.row, whose box layout can keep its old width once the highlight switch is left out.
+    var end = new StudioPanel(new BorderLayout(StudioTheme.px("space-4"), 0));
+    end.setOpaque(false);
+    end.add(highlight, BorderLayout.CENTER);
+    end.add(close, BorderLayout.EAST);
+    return end;
   }
 
   static String label(Side side) {

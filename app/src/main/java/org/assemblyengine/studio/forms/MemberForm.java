@@ -21,6 +21,7 @@ import java.awt.event.FocusEvent;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -66,6 +67,7 @@ import org.assemblyengine.studio.ui.Html;
 import org.assemblyengine.studio.ui.Icons;
 import org.assemblyengine.studio.ui.InspectorGroup;
 import org.assemblyengine.studio.ui.ProblemDetails;
+import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Ui;
 import org.assemblyengine.studio.ui.kit.BoxField;
@@ -238,6 +240,10 @@ public final class MemberForm extends StudioPanel {
   private final @Nullable JButton readOnlyAction;
   private @Nullable ChoiceRepair choiceRepair;
   private boolean rendering;
+
+  /// The notes under unsaved lists in the current tree, by setting.
+  private final Map<String, Prose> draftNotes = new HashMap<>();
+
   private boolean disposed;
   private @Nullable SettingPicker picker;
   private final @Nullable Consumer<JButton> headerAction;
@@ -960,6 +966,7 @@ public final class MemberForm extends StudioPanel {
     refusals.clear();
     guidance.resetHints();
     drawGates.clear();
+    draftNotes.clear();
     elementChoices.clear();
     picturesWaiting = false;
     picker = null;
@@ -1254,10 +1261,11 @@ public final class MemberForm extends StudioPanel {
     trackReference(field, reference);
     if (p.inherits().isPresent())
       rows.add(line(title, valueSource(reference, p, m.type(), value, address)));
-    else rows.add(line(title));
+    else rows.add(values.isDraft(m) ? line(title, remove(m, -1)) : line(title));
     controls.putFocus(m.name(), reference.focusTarget());
     controls.putAddress(address, reference.focusTarget());
     rows.add(reference);
+    draftNote(rows, m);
   }
 
   private JComponent requiredCollection(Member m, MemberPresentation p) {
@@ -1290,6 +1298,7 @@ public final class MemberForm extends StudioPanel {
     for (int index = 0; index < records.rows().size(); index++) {
       recordRow(rows, m, p, records.rows().get(index), index);
     }
+    draftNote(rows, m);
   }
 
   private void recordRow(
@@ -1843,7 +1852,7 @@ public final class MemberForm extends StudioPanel {
     parts.add(title);
     if (canEditValues()) {
       parts.add(listAdd(m));
-      if (!m.required() && values.rowCount(m) == 0) parts.add(remove(m, -1));
+      if (values.isDraft(m) || !m.required() && values.rowCount(m) == 0) parts.add(remove(m, -1));
     }
     return line(parts.toArray(Component[]::new));
   }
@@ -2296,7 +2305,8 @@ public final class MemberForm extends StudioPanel {
   private void inputChanged(Member member, @Nullable Component field) {
     if (rendering && submissions.submits(field)) return;
     if (!rendering) cancelInheritedSettingFocus();
-    if (field == null || !submissions.submits(field)) write.edited(member.name());
+    if ((field == null || !submissions.submits(field)) && !submissions.keepsSave(member))
+      write.edited(member.name());
     inputChanged.run();
   }
 
@@ -2338,6 +2348,11 @@ public final class MemberForm extends StudioPanel {
       }
 
       @Override
+      public void held(MemberInputs.Edit edit, Member member, boolean structural) {
+        holdDraft(edit, member, structural);
+      }
+
+      @Override
       public void accepted(EditSubmissions.Accepted accepted) {
         applyChange(accepted);
       }
@@ -2346,6 +2361,8 @@ public final class MemberForm extends StudioPanel {
       public void settled(MemberInputs.Edit edit, boolean applied) {
         if (inheritedRequest != null && !inheritedRequest.keepAfter(edit, applied))
           inheritedRequest = null;
+        // A refused list now has every field, so its note must not ask for one.
+        if (!applied) refreshDraftNote(edit.address().member());
       }
 
       @Override
@@ -2397,7 +2414,7 @@ public final class MemberForm extends StudioPanel {
     var m = accepted.member();
     if (accepted.field() != null) ValueControl.accept(accepted.field(), accepted.text());
     values.put(m, accepted.value());
-    if (values.isDraft(m)) endDraft(SettingDraft.Ending.SAVED);
+    if (values.isDraft(m)) endDraft(m, SettingDraft.Ending.SAVED);
     refusals.clear(accepted.address());
     ValueControl.refreshDesignUndo(controls.focus(m.name()));
     // cellBlock is true only where there are cell controls.
@@ -2587,7 +2604,9 @@ public final class MemberForm extends StudioPanel {
             || initial instanceof MemberValue.PropertiesValue properties
                 && properties.entries().isEmpty()
         ? new SettingChoice.OpenDraft(m)
-        : new SettingChoice.WriteStarting(m, initial);
+        : MemberCollections.isList(initial) && FormValues.rowCount(initial) == 0
+            ? new SettingChoice.StartList(m, initial)
+            : new SettingChoice.WriteStarting(m, initial);
   }
 
   private void choose(@Nullable Member m) {
@@ -2617,13 +2636,18 @@ public final class MemberForm extends StudioPanel {
         if (reason == null) tool.add(m.name());
         else guidance.show(reason);
       }
+      case SettingChoice.StartList list -> {
+        requestedFocus = m.name();
+        openDraft(m, list.empty());
+      }
       case SettingChoice.OpenDraft open -> {
         requestedFocus = m.name();
-        startDraft(m, null);
+        openDraft(m, null);
       }
       case SettingChoice.WriteStarting start -> {
         requestedFocus = m.name();
-        startDraft(m, start.initial());
+        openDraft(m, start.initial());
+        change(m, start.initial(), true);
       }
     }
   }
@@ -2645,12 +2669,87 @@ public final class MemberForm extends StudioPanel {
         && values.applies(member);
   }
 
-  /// Opens the setting. A null `initial` opens an empty field and writes nothing.
-  private void startDraft(Member member, @Nullable MemberValue initial) {
-    values.startDraft(new SettingDraft(member, initial, p(member)));
+  /// Opens the setting and writes nothing. A null `initial` opens an empty field.
+  private void openDraft(Member member, @Nullable MemberValue initial) {
+    values.startDraft(new SettingDraft(member, values.written(member), initial, p(member)));
     render();
-    if (initial == null) focusAfterLayout(controls.focus(member.name()));
-    else change(member, initial, true);
+    focusAfterLayout(controls.focus(member.name()));
+  }
+
+  /// Shows an edit that cannot be saved yet, and what it still needs.
+  private void holdDraft(MemberInputs.Edit edit, Member m, boolean structural) {
+    // Only a list is held.
+    var next = Objects.requireNonNull(edit.value());
+    var open = values.draft(m);
+    if (open != null && next.equals(open.base())) {
+      whenInputSettles(
+          edit,
+          () -> {
+            if (values.draft(m) == open) endDraft(m, SettingDraft.Ending.CANCELED);
+          });
+      return;
+    }
+    int rows = values.rowCount(m);
+    boolean removedPoints = shortenedPath(m, next);
+    commands.expireShortenedList(m, next);
+    var held =
+        open == null ? new SettingDraft(m, values.written(m), next, p(m)) : open.showing(next);
+    values.startDraft(held);
+    if (!structural && open != null) {
+      refreshDraftNote(m.name());
+      return;
+    }
+    whenInputSettles(
+        edit,
+        () -> {
+          if (values.draft(m) != held) return;
+          refreshAfterStructuralChange(m, next, removedPoints, captureStructuralFocus());
+          if (FormValues.rowCount(next) > rows) focusAfterLayout(missingField(m, next));
+        });
+  }
+
+  /// A text field saves while focus is leaving it. Rebuilding then would take away the field that
+  /// focus is going to.
+  private void whenInputSettles(MemberInputs.Edit edit, Runnable show) {
+    if (edit.text() == null) show.run();
+    else
+      SwingUtilities.invokeLater(() -> {
+        if (!disposed) show.run();
+      });
+  }
+
+  /// The first field the last row still needs.
+  private @Nullable JComponent missingField(Member m, MemberValue next) {
+    var gaps = values.gaps(m, next);
+    if (gaps.isEmpty() || gaps.getLast().row() != FormValues.rowCount(next) - 1) return null;
+    var gap = gaps.getLast();
+    return controls.address(new ShapeId(m.name(), gap.row(), gap.fields().getFirst().name()));
+  }
+
+  private String draftText(Member m) {
+    var p = p(m);
+    if (values.rowCount(m) == 0) return "Not saved yet. Add to the list to save it.";
+    var text = new StringBuilder("Not saved yet.");
+    for (var gap : values.gaps(m, value(m))) {
+      var fields = gap.fields().stream().map(field -> p.field(field.name()).label()).toList();
+      text.append(' ').append(p.rowName(gap.row())).append(" needs ");
+      text.append(String.join(", ", fields)).append('.');
+    }
+    return text.toString();
+  }
+
+  private void refreshDraftNote(String member) {
+    var draft = values.drafts().stream().filter(d -> d.member().name().equals(member)).findFirst();
+    var note = draftNotes.get(member);
+    if (note != null && draft.isPresent()) note.setText(draftText(draft.get().member()));
+  }
+
+  private void draftNote(List<Component> rows, Member m) {
+    if (!values.isDraft(m)) return;
+    var note = note(draftText(m));
+    note.setName("draft-note-" + m.name());
+    draftNotes.put(m.name(), note);
+    rows.add(note);
   }
 
   public boolean canRunAction(String id) {
@@ -2713,8 +2812,8 @@ public final class MemberForm extends StudioPanel {
       }
 
       @Override
-      public void endDraft(SettingDraft.Ending ending) {
-        MemberForm.this.endDraft(ending);
+      public void endDraft(Member member, SettingDraft.Ending ending) {
+        MemberForm.this.endDraft(member, ending);
       }
 
       @Override
@@ -2737,15 +2836,20 @@ public final class MemberForm extends StudioPanel {
 
   /// The one place a draft ends. Each ending's effect on typed text and focus is stated on
   /// [SettingDraft].
-  private void endDraft(SettingDraft.Ending ending) {
+  private void endDraft(Member member, SettingDraft.Ending ending) {
     // Every caller ends a draft that is there.
-    var ended = Objects.requireNonNull(values.takeDraft());
+    draftEnded(Objects.requireNonNull(values.takeDraft(member)), ending);
+  }
+
+  private void draftEnded(SettingDraft ended, SettingDraft.Ending ending) {
     switch (ending) {
       case SAVED, ELEMENT_GONE -> {}
       case CANCELED -> {
         inputChanged(ended.member(), null);
         render();
-        if (controls.addSetting() != null) focus(controls.addSetting());
+        var target =
+            ended.base() == null ? controls.addSetting() : controls.focus(ended.member().name());
+        if (target != null) focus(target);
       }
       case SUPERSEDED ->
           guidance.show(
@@ -2786,21 +2890,21 @@ public final class MemberForm extends StudioPanel {
   }
 
   private void restoreDraft(MemberForm previous) {
-    var addition = previous.values.draft();
-    if (addition == null || !canEditValues()) return;
+    if (!canEditValues()) return;
+    for (var draft : previous.values.drafts()) restoreDraft(draft);
+  }
+
+  private void restoreDraft(SettingDraft addition) {
     var member = values.matchingMember(addition.member());
     var carried =
         addition.carry(
             member,
             member == null ? null : p(member),
-            member != null && value(member) == null,
+            member == null ? null : values.written(member),
             member != null && values.applies(member));
     switch (carried) {
       case SettingDraft.Carry.Continues(var next) -> values.startDraft(next);
-      case SettingDraft.Carry.Ended(var ending) -> {
-        values.startDraft(addition);
-        endDraft(ending);
-      }
+      case SettingDraft.Carry.Ended(var ending) -> draftEnded(addition, ending);
     }
   }
 

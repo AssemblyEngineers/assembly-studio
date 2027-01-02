@@ -210,6 +210,7 @@ public final class RestoreCommands {
           "scene.toggle-see-through",
           "scene.see-through-selection",
           "scene.toggle-plan",
+          "scene.close-comparison",
           "scene.show-before",
           "scene.show-after",
           "scene.show-split",

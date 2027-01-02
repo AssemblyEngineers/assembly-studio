@@ -11,6 +11,9 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.Consumer;
+import javax.swing.SwingUtilities;
+import org.assemblyengine.studio.forms.MemberPresentation;
+import org.assemblyengine.studio.lsp.ServeRefusal;
 import org.assemblyengine.studio.serve.Member;
 import org.assemblyengine.studio.serve.MemberType;
 import org.assemblyengine.studio.serve.MemberValue;
@@ -78,6 +81,51 @@ class MemberPrintTest {
     assertTrue(channel.prints.getFirst().isCancelled());
   }
 
+  @Test
+  void aRefusedRowReachesThePersonWithTheFieldToCorrect() throws Exception {
+    var refusal =
+        new ServeRefusal(-32602, "Invalid value", Map.of("member", "trims", "type", "RECORDS"));
+    var channel = new Channel(CompletableFuture.failedFuture(refusal));
+    var outcomes = new ArrayList<InspectorEdits.Failure>();
+
+    SwingUtilities.invokeAndWait(() -> {
+      var edits = new InspectorEdits(source -> true);
+      edits.writeWith((edit, title, done) -> {});
+      edits.start(
+          new InspectorEdits.Request(
+              new EditSource(1, 0, Optional.empty(), Map.of()),
+              () -> true,
+              null,
+              "Trims",
+              "Set Trims",
+              null,
+              () -> printTrim(channel, "Oak Planks")),
+          progress -> {},
+          outcomes::add);
+    });
+    SwingUtilities.invokeAndWait(() -> {});
+
+    assertEquals(
+        "Trims wasn’t saved. Trim 1: Block must be a resource id, such as minecraft:stone.",
+        outcomes.getFirst().message());
+    assertTrue(outcomes.getFirst().details().contains("-32602"), outcomes.getFirst().details());
+  }
+
+  private static CompletableFuture<WorkspaceClient.PrintResult> printTrim(
+      Channel channel, String block) {
+    var field = new Member.Field("block", MemberType.RESOURCE_ID, true, List.of());
+    var member =
+        new Member("trims", MemberType.RECORDS, false, List.of(), List.of(field), Optional.empty());
+    var rows =
+        new MemberValue.RecordsValue(List.of(Map.of("block", new MemberValue.TextValue(block))));
+    var target = new WorkspaceClient.ElementTarget("piece.ae", new Position(1, 0));
+    return MemberPrint.print(
+        new WorkspaceClient(channel),
+        PrintRequest.set(target, "trims", rows).at(SNAPSHOT),
+        List.of(member),
+        MemberPresentation::fallback);
+  }
+
   private static CompletableFuture<WorkspaceClient.PrintResult> print(Channel channel) {
     var member =
         new Member(
@@ -89,7 +137,8 @@ class MemberPrintTest {
             Optional.of(new Member.Written(new MemberValue.IntegerValue(3), VALUE)));
     var target = new WorkspaceClient.ElementTarget("piece.ae", new Position(1, 0));
     var request = PrintRequest.set(target, "rise", new MemberValue.IntegerValue(4)).at(SNAPSHOT);
-    return MemberPrint.print(new WorkspaceClient(channel), request, List.of(member));
+    return MemberPrint.print(
+        new WorkspaceClient(channel), request, List.of(member), MemberPresentation::fallback);
   }
 
   private static Map<String, Object> edit(Range range, String text) {

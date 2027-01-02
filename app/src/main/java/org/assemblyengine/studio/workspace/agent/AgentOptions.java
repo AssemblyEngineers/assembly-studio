@@ -22,9 +22,9 @@ import org.jspecify.annotations.Nullable;
 /// The options the agent advertises for the open session, as the pane shows them: its model, its
 /// thinking level and its mode.
 ///
-/// A change is shown at once and sent to the agent. If the agent refuses it, the old value comes
-/// back with a line that says so. What the agent answers for a session that has since ended is
-/// ignored. Owned by the event thread.
+/// A change is shown at once and sent to the agent. If the agent refuses it, the value the agent
+/// has in force comes back with a line that says why. What the agent answers for a session that has
+/// since ended is ignored. Owned by the event thread.
 final class AgentOptions {
   private static final String MODE = "mode";
   private final Supplier<@Nullable StudioPreferences> preferences;
@@ -39,6 +39,16 @@ final class AgentOptions {
   private final Map<String, String> taken = new HashMap<>();
   // Options whose newest choice the agent has not answered yet.
   private final Set<String> waiting = new HashSet<>();
+  // How many choices of each option are out, older ones included.
+  private final Map<String, Integer> unanswered = new HashMap<>();
+  // Replies can come back in another order than the choices were sent. Both are by option, and
+  // hold the number of a choice: the latest one the agent answered without a refusal, and the one
+  // whose reply last said the value in force.
+  private final Map<String, Long> answeredUpTo = new HashMap<>();
+  private final Map<String, Long> saidBy = new HashMap<>();
+  // The value the agent last said each option has. What is shown runs ahead of it while a choice
+  // is on its way, so a refused choice goes back to this and not to what was shown before it.
+  private final Map<String, String> inForce = new HashMap<>();
   private @Nullable AgentClient client;
   private @Nullable Session session;
   private String agent = "";
@@ -97,6 +107,8 @@ final class AgentOptions {
     latest.clear();
     taken.clear();
     waiting.clear();
+    forgetReplies();
+    confirm(options);
     problem.accept("");
     changed.run();
     var saved = preferences.get();
@@ -118,8 +130,16 @@ final class AgentOptions {
     latest.clear();
     taken.clear();
     waiting.clear();
+    forgetReplies();
     problem.accept("");
     changed.run();
+  }
+
+  private void forgetReplies() {
+    unanswered.clear();
+    answeredUpTo.clear();
+    saidBy.clear();
+    inForce.clear();
   }
 
   boolean isOpen() {
@@ -176,6 +196,7 @@ final class AgentOptions {
   /// of it. Showing the update's value would put back the value the builder just changed.
   void replace(List<ConfigOption> updated) {
     updates++;
+    confirm(updated);
     var shown = new ArrayList<ConfigOption>(updated.size());
     for (var option : updated) {
       var asked = pending(option.id()) ? find(option.id()) : Optional.<ConfigOption>empty();
@@ -192,8 +213,11 @@ final class AgentOptions {
   private void sayOverrides() {
     for (var option : options) {
       var chosen = taken.get(option.id());
-      // A choice still on its way to the agent settles on its own reply.
-      if (chosen == null || pending(option.id()) || chosen.equals(option.currentValue())) continue;
+      // A choice still on its way to the agent settles on its own reply. So does an older one,
+      // which the agent may have taken without its reply being in yet.
+      if (chosen == null
+          || unanswered.getOrDefault(option.id(), 0) > 0
+          || chosen.equals(option.currentValue())) continue;
       taken.remove(option.id());
       overridden.accept(
           agent
@@ -207,6 +231,10 @@ final class AgentOptions {
                   ? " after you answered its request."
                   : " on its own. Studio didn’t ask for this change."));
     }
+  }
+
+  private void confirm(List<ConfigOption> said) {
+    for (var option : said) inForce.put(option.id(), option.currentValue());
   }
 
   private boolean pending(String id) {
@@ -266,6 +294,7 @@ final class AgentOptions {
     var change = new Change(session, option, value, ++sent, remember, updates);
     latest.put(option.id(), change.number());
     waiting.add(option.id());
+    unanswered.merge(option.id(), 1, Integer::sum);
     show(option.id(), value);
     problem.accept("");
     try {
@@ -285,37 +314,65 @@ final class AgentOptions {
     var option = change.option();
     boolean newest = Objects.requireNonNull(latest.get(option.id())) == change.number();
     if (newest) waiting.remove(option.id());
+    unanswered.merge(option.id(), -1, Integer::sum);
     if (failure == null) {
-      // A value the agent answered with another one was refused, so it is not one to restore.
-      boolean refused = newest && !took(change, all);
-      // Answers can come back in another order than they were asked. Only the newest holds. The
-      // reply and an update from the agent reach the event thread by different paths, so a reply
-      // that was sent before an update that has been taken since is older than that update and
-      // must not put its list back. Its value for the option it answers still holds: updates
-      // taken while the choice was on its way kept the choice on show rather than their value.
-      if (change.number() > applied) {
-        applied = change.number();
-        if (change.updates() == updates) {
-          // A reply without a failure lists the options; one that does not is a failure.
-          options = List.copyOf(Objects.requireNonNull(all));
-          changed.run();
-        } else if (newest && all != null) {
-          find(all, option.id()).ifPresent(reply -> show(option.id(), reply.currentValue()));
-        }
-      }
-      var saved = preferences.get();
-      if (change.remember() && !refused && saved != null && keptForLater(option))
-        saved.rememberAgentChoice(memory, option.id(), change.value());
+      // A reply without a failure lists the options; one that does not is a failure.
+      accept(change, Objects.requireNonNull(all), newest);
       return;
     }
-    // A newer choice for the same option is the one to show, whatever became of this one.
-    if (!newest) return;
-    show(option.id(), option.currentValue());
-    problem.accept(
-        "Studio couldn’t change "
-            + (option.name().isBlank() ? AgentSaid.code(option.id()) : option.name().code())
-            + ": "
-            + why(failure));
+    // A newer choice still out is the one to show, whatever became of this one.
+    if (pending(option.id())) return;
+    show(option.id(), inForce.getOrDefault(option.id(), option.currentValue()));
+    // An older refusal is not said: the builder has chosen again since.
+    if (newest)
+      problem.accept(
+          "Studio couldn’t change "
+              + (option.name().isBlank() ? AgentSaid.code(option.id()) : option.name().code())
+              + ": "
+              + why(failure));
+    // An update taken while a choice was on its way may have moved off a value Studio chose
+    // earlier, which only now comes on show.
+    sayOverrides();
+  }
+
+  /// Takes the agent's answer to a choice it did not fail.
+  private void accept(Change change, List<ConfigOption> all, boolean newest) {
+    var id = change.option().id();
+    // A value the agent answered with another one was refused, so it is not one to restore.
+    boolean refused = newest && !took(change, all);
+    // An older choice the agent took is still one Studio asked for, unless a later one has been
+    // answered already.
+    if (!newest
+        && change.number() > answeredUpTo.getOrDefault(id, 0L)
+        && find(all, id).map(reply -> reply.currentValue().equals(change.value())).orElse(true))
+      taken.put(id, change.value());
+    answeredUpTo.merge(id, change.number(), Math::max);
+    // Only the latest list holds. The reply and an update from the agent reach the event thread by
+    // different paths, so a reply that was sent before an update that has been taken since is
+    // older than that update and must not put its list back. Its value for the option it answers
+    // still holds: updates taken while the choice was on its way kept the choice on show rather
+    // than their value.
+    if (change.number() > applied && change.updates() == updates) {
+      applied = change.number();
+      options = List.copyOf(all);
+      confirm(options);
+      for (var option : options) saidBy.put(option.id(), change.number());
+      changed.run();
+    } else {
+      find(all, id)
+          .filter(reply -> change.number() > saidBy.getOrDefault(id, 0L))
+          .ifPresent(reply -> {
+            inForce.put(id, reply.currentValue());
+            saidBy.put(id, change.number());
+          });
+      if (!pending(id)) show(id, inForce.getOrDefault(id, change.value()));
+    }
+    // An update taken since an older choice was sent may have moved off a value that was held back
+    // while the choice was out. [#took] does the same for the newest choice.
+    if (!newest && change.updates() != updates) sayOverrides();
+    var saved = preferences.get();
+    if (change.remember() && !refused && saved != null && keptForLater(change.option()))
+      saved.rememberAgentChoice(memory, id, change.value());
   }
 
   /// The agent answered a choice without an error. Its reply lists every option as it then stood,
@@ -324,9 +381,9 @@ final class AgentOptions {
   /// which `replace` would have said had the reply been in by then.
   ///
   /// @return whether the agent took the value it was asked for
-  private boolean took(Change change, @Nullable List<ConfigOption> all) {
+  private boolean took(Change change, List<ConfigOption> all) {
     var id = change.option().id();
-    var answered = all == null ? Optional.<ConfigOption>empty() : find(all, id);
+    var answered = find(all, id);
     if (answered.isPresent() && !answered.get().currentValue().equals(change.value())) {
       taken.remove(id);
       overridden.accept(
@@ -354,9 +411,8 @@ final class AgentOptions {
         failure instanceof java.util.concurrent.CompletionException && failure.getCause() != null
             ? failure.getCause()
             : failure;
-    if (cause instanceof Refusal refusal && refusal.getMessage() != null)
-      return AgentSaid.of(refusal.getMessage()).codeLine(120);
-    return "the agent did not accept it.";
+    var reason = cause instanceof Refusal refusal ? refusal.reason() : Optional.<AgentSaid>empty();
+    return reason.map(said -> said.codeLine(120)).orElse("the agent did not accept it.");
   }
 
   private void show(String id, String value) {

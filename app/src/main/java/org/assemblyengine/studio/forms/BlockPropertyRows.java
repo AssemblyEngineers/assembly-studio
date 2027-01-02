@@ -87,12 +87,11 @@ final class BlockPropertyRows extends StudioPanel {
 
   private void choose(
       String name, String value, Consumer<MemberValue.@Nullable PropertiesValue> commit) {
-    if (!pending) {
-      var next = new LinkedHashMap<>(written.get());
-      if (value.equals(UNSET)) next.remove(name);
-      else next.put(name, value);
-      commit.accept(next.isEmpty() ? null : new MemberValue.PropertiesValue(next));
-    }
+    var next = new LinkedHashMap<>(written.get());
+    if (value.equals(UNSET)) next.remove(name);
+    else next.put(name, value);
+    // A choice made during a save is sent too, so the form can say why it was not made.
+    commit.accept(next.isEmpty() ? null : new MemberValue.PropertiesValue(next));
     // A save that was declined or is already answered leaves the menu at what the design has.
     if (!pending) showWritten();
   }

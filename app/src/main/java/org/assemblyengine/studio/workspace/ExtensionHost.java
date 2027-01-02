@@ -11,6 +11,7 @@ import org.assemblyengine.studio.api.Jobs;
 import org.assemblyengine.studio.api.SiteFiles;
 import org.assemblyengine.studio.api.Viewport;
 import org.assemblyengine.studio.documents.WorkspaceEditApplier;
+import org.assemblyengine.studio.extensions.LoadChoice;
 import org.assemblyengine.studio.serve.WorkspaceEdit;
 import org.assemblyengine.studio.ui.DialogScaffold;
 import org.assemblyengine.studio.workspace.editor.ExtensionEditing;
@@ -32,7 +33,7 @@ interface ExtensionHost {
 
   /// Asks whether to load the Studio module `name` with this `fingerprint`, and waits until the
   /// question is off the screen, as [org.assemblyengine.studio.extensions.LoadPrompt#ask] says.
-  boolean loadsModule(String name, String fingerprint, Consumer<Boolean> reply);
+  LoadChoice loadsModule(String name, String fingerprint, Consumer<LoadChoice> reply);
 
   /// Opens a module's question over the window, without blocking it.
   void showQuestion(DialogScaffold question);

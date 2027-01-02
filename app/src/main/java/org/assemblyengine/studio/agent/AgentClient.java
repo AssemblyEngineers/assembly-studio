@@ -1,6 +1,7 @@
 package org.assemblyengine.studio.agent;
 
 import static org.assemblyengine.studio.agent.AgentProtocol.ConfigOption;
+import static org.assemblyengine.studio.agent.AgentProtocol.ConfigUpdate;
 import static org.assemblyengine.studio.agent.AgentProtocol.Initialized;
 import static org.assemblyengine.studio.agent.AgentProtocol.PermissionDecision;
 import static org.assemblyengine.studio.agent.AgentProtocol.PermissionRequest;
@@ -25,6 +26,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
@@ -50,6 +52,32 @@ import org.slf4j.LoggerFactory;
 /// lifecycle changes before dispatching updates or completing requests elsewhere. There is no
 /// automatic restart: a crash must not silently repeat a turn or permission decision.
 public final class AgentClient implements AutoCloseable {
+  // An option's id, its values and the reason for a refusal are all the agent's own text, which can
+  // name a person or a server or hold a key, and no test of its shape can tell. The log takes them
+  // only when they are on these lists.
+  private static final Set<String> LOGGED_OPTIONS = Set.of("mode", "model", "effort", "thinking");
+  private static final Set<String> LOGGED_VALUES =
+      Set.of(
+          "default",
+          "acceptEdits",
+          "plan",
+          "auto",
+          "dontAsk",
+          "bypassPermissions",
+          "off",
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max",
+          "true",
+          "false");
+  // How the Claude adapter refuses a mode, with the mode left out.
+  private static final List<String> LOGGED_REASONS =
+      List.of(
+          "Cannot set permission mode to %s: auto mode disabled by settings",
+          "Invalid params: Mode %s is not available in this session");
+  private static final String NOT_LOGGED = "[not logged]";
   private static final Logger LOG = LoggerFactory.getLogger(AgentClient.class);
   private static final int MAX_LINE = 8 * 1024 * 1024;
   private static final int QUEUE_LIMIT = 1024;
@@ -99,6 +127,8 @@ public final class AgentClient implements AutoCloseable {
   private long ids;
   private long generation;
   private @Nullable Session session;
+  // The name the agent reported for itself. Written and read on the reader thread.
+  private String adapter = "";
   private boolean initialized;
   private boolean closed;
 
@@ -203,6 +233,7 @@ public final class AgentClient implements AutoCloseable {
         0,
         value -> {
           var result = AgentProtocol.initialized(value);
+          adapter = result.agent().map(info -> info.name().raw()).orElse("");
           initialized = true;
           return result;
         });
@@ -219,7 +250,8 @@ public final class AgentClient implements AutoCloseable {
         epoch,
         value -> {
           var result = object(value);
-          var created = new Session(string(result, "sessionId"), epoch, configOptions(result));
+          var options = offered(configOptions(result));
+          var created = new Session(string(result, "sessionId"), epoch, options);
           session = created;
           return created;
         });
@@ -241,16 +273,49 @@ public final class AgentClient implements AutoCloseable {
             .anyMatch(option -> option.id().equals(configId) && option.isBoolean());
     if (toggle) params.put("type", ConfigOption.BOOLEAN);
     params.put("value", toggle ? (Object) Boolean.valueOf(value) : value);
-    return request(
-        "session/set_config_option",
-        params,
-        target.generation(),
-        result -> {
-          var all = object(result).get("configOptions");
-          if (!(all instanceof List<?>))
-            throw new IllegalArgumentException("The agent did not say which options it has");
-          return AgentProtocol.configOptions(all);
-        });
+    CompletableFuture<List<ConfigOption>> reply =
+        request(
+            "session/set_config_option",
+            params,
+            target.generation(),
+            result -> {
+              var all = object(result).get("configOptions");
+              if (!(all instanceof List<?>))
+                throw new IllegalArgumentException("The agent did not say which options it has");
+              return offered(AgentProtocol.configOptions(all));
+            });
+    reply.whenComplete((all, failure) -> {
+      if (failure instanceof Refusal refusal) logRefusal(configId, value, refusal);
+    });
+    return reply;
+  }
+
+  private static void logRefusal(String option, String value, Refusal refusal) {
+    var reason = refusal.reason().map(said -> logged(said.raw(), value)).orElse("none given");
+    LOG.warn(
+        "The agent refused to set {} to {} (code {}), reason: {}",
+        LOGGED_OPTIONS.contains(option) ? option : NOT_LOGGED,
+        LOGGED_VALUES.contains(value) ? value : NOT_LOGGED,
+        refusal.code(),
+        reason);
+  }
+
+  /// The reason as the log takes it: one of the known texts about the mode that was asked for.
+  private static String logged(String reason, String mode) {
+    boolean known =
+        LOGGED_VALUES.contains(mode)
+            && LOGGED_REASONS.stream().anyMatch(text -> text.formatted(mode).equals(reason));
+    return known ? reason : NOT_LOGGED;
+  }
+
+  private List<ConfigOption> offered(List<ConfigOption> options) {
+    return AgentPolicy.offered(adapter, options);
+  }
+
+  private Update offered(Update update) {
+    return update instanceof ConfigUpdate config
+        ? new ConfigUpdate(config.sessionId(), offered(config.options()))
+        : update;
   }
 
   private static List<ConfigOption> configOptions(Map<String, @Nullable Object> result) {
@@ -394,7 +459,7 @@ public final class AgentClient implements AutoCloseable {
       var params = message.get("params");
       if (message.containsKey("id")) inbound(message.get("id"), name, params);
       else if (name.equals("session/update")) {
-        var update = AgentProtocol.update(params);
+        var update = offered(AgentProtocol.update(params));
         dispatch(() -> publish(update));
       }
     }

@@ -307,7 +307,7 @@ class EditorAndInspectorLiveTest {
     awaitPublished(
         () ->
             solve.isEnabled()
-                && "solve.last-element".equals(solve.getClientProperty("studio.actionId")),
+                && "solve.for-plan".equals(solve.getClientProperty("studio.actionId")),
         () -> solve.getText() + " / " + solve.getToolTipText(),
         "the remembered Solve bay.grade action");
   }

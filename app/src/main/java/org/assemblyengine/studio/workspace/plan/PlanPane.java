@@ -108,6 +108,8 @@ public final class PlanPane extends StudioPanel implements PlanStanding.Evidence
   private final PlanLead lead = new PlanLead();
   private final ResultRow resultRow = new ResultRow();
   private @Nullable WorldChangeResult result;
+  // The plan whose comparison the 3D view has put away, after a build or from its bar, or null.
+  private @Nullable String comparisonLeft;
   private final Prose snapshotLine = Prose.small("", "text-secondary");
   // Said beside the counts, which stay those of the plan: they do not show the undo.
   private final Prose rolledBackLine = Prose.of("", "text-primary");
@@ -143,6 +145,8 @@ public final class PlanPane extends StudioPanel implements PlanStanding.Evidence
   private final InspectorGroup countsCard;
   private final InspectorGroup elementsCard;
   private final InspectorGroup actionsCard;
+  private final JButton showComparison = Buttons.quiet("Show comparison", Buttons.Height.COMPACT);
+  private final JPanel comparisonRow = Ui.row(0, showComparison);
   private final InspectorGroup detailsCard;
   private final MaterialPanel material = new MaterialPanel();
   private final PlanRenders renders;
@@ -303,7 +307,10 @@ public final class PlanPane extends StudioPanel implements PlanStanding.Evidence
           if (actions != null) MenuBars.dispatch(actions, SHOW_PLAN);
         });
     showInPreview.putClientProperty("studio.actionId", SHOW_PLAN);
-    actionsCard = new InspectorGroup(null, flush(Ui.row(gap, showInPreview, nextRow)));
+    configureComparisonOffer();
+    actionsCard =
+        new InspectorGroup(
+            null, flush(Ui.column(0, Ui.row(gap, showInPreview, nextRow), comparisonRow)));
     actionsCard.setName("selectedPlanPreviewActions");
     countsCard = new InspectorGroup(null, Ui.stack(gap, figures, summary, rolledBackLine));
     countsCard.setName("selectedPlanCounts");
@@ -377,6 +384,30 @@ public final class PlanPane extends StudioPanel implements PlanStanding.Evidence
     showResult();
   }
 
+  /// Takes the plan whose comparison the 3D view has put away, or null for none, so that the pane
+  /// can offer it again while that plan is open.
+  public void comparisonPutAway(@Nullable String plan) {
+    comparisonLeft = plan;
+    showComparisonOffer();
+  }
+
+  private void configureComparisonOffer() {
+    showComparison.setName("selectedPlanComparison");
+    showComparison.setToolTipText(
+        "Show comparison (" + Actions.get("scene.toggle-plan").keyText() + ")");
+    showComparison.putClientProperty("studio.actionId", "scene.toggle-plan");
+    showComparison.addActionListener(e -> {
+      if (actions != null) MenuBars.dispatch(actions, "scene.toggle-plan");
+    });
+  }
+
+  // Of the open plan alone, since a plan closed from the bar has no build result, and the last
+  // result can be about another plan.
+  private void showComparisonOffer() {
+    comparisonRow.setVisible(
+        !receiptShowing && selectedPlan != null && selectedPlan.equals(comparisonLeft));
+  }
+
   private void showResult() {
     boolean shown = result != null && !receiptShowing && result.plan().equals(selectedPlan);
     resultRow.show(shown ? result : null, actions);
@@ -398,11 +429,17 @@ public final class PlanPane extends StudioPanel implements PlanStanding.Evidence
         receiptShowing ? "" : earlier && !design.getText().isBlank() ? design.getText() : null;
     lead.show(
         leadState,
-        new PlanLead.Shown(name, said, earlier, receiptShowing, full == null && !receiptShowing));
-    exactText(title, name, full == null ? name : full);
+        new PlanLead.Shown(
+            name,
+            full == null ? name : full,
+            said,
+            earlier,
+            receiptShowing,
+            full == null && !receiptShowing));
     showChip(receiptShowing || selectedPlan == null ? null : stateLabel);
     planTabs.setEnabledAt(MATERIAL_TAB, !receiptShowing);
     showResult();
+    showComparisonOffer();
   }
 
   /// Shows the applied-state chip for `label`, or none when null. A receipt or no plan has none.
@@ -1006,7 +1043,8 @@ public final class PlanPane extends StudioPanel implements PlanStanding.Evidence
       again.setText(offered.equals("plan.again") ? "Create plan…" : Actions.get(offered).name());
       again.putClientProperty("studio.actionId", offered);
     }
-    boolean offerAgain = offered != null;
+    // After an apply the header leads with this command, so it is not offered twice.
+    boolean offerAgain = offered != null && !(leadState.movedOn() && lead.offers(offered));
     if (againRow.isVisible() != offerAgain) {
       againRow.setVisible(offerAgain);
       againRow.revalidate();
