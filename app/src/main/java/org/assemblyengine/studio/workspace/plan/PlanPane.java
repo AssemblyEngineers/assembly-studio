@@ -429,8 +429,13 @@ public final class PlanPane extends StudioPanel implements PlanStanding.Evidence
         receiptShowing ? "" : earlier && !design.getText().isBlank() ? design.getText() : null;
     lead.show(
         leadState,
-        new PlanLead.Shown(name, said, earlier, receiptShowing, full == null && !receiptShowing));
-    exactText(title, name, full == null ? name : full);
+        new PlanLead.Shown(
+            name,
+            full == null ? name : full,
+            said,
+            earlier,
+            receiptShowing,
+            full == null && !receiptShowing));
     showChip(receiptShowing || selectedPlan == null ? null : stateLabel);
     planTabs.setEnabledAt(MATERIAL_TAB, !receiptShowing);
     showResult();
@@ -1038,7 +1043,8 @@ public final class PlanPane extends StudioPanel implements PlanStanding.Evidence
       again.setText(offered.equals("plan.again") ? "Create plan…" : Actions.get(offered).name());
       again.putClientProperty("studio.actionId", offered);
     }
-    boolean offerAgain = offered != null;
+    // After an apply the header leads with this command, so it is not offered twice.
+    boolean offerAgain = offered != null && !(leadState.movedOn() && lead.offers(offered));
     if (againRow.isVisible() != offerAgain) {
       againRow.setVisible(offerAgain);
       againRow.revalidate();

@@ -202,6 +202,7 @@ import org.assemblyengine.studio.workspace.plan.PlanPane;
 import org.assemblyengine.studio.workspace.plan.PlanSource;
 import org.assemblyengine.studio.workspace.plan.PlanStaging;
 import org.assemblyengine.studio.workspace.plan.PlanStanding;
+import org.assemblyengine.studio.workspace.plan.PlanStep;
 import org.assemblyengine.studio.workspace.plan.ReceiptSummary;
 import org.assemblyengine.studio.workspace.plan.SavedArtifactCatalog;
 import org.assemblyengine.studio.workspace.plan.SavedArtifactSelection;
@@ -2723,6 +2724,11 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     }
 
     @Override
+    public @Nullable PlanStep stepBeforePlan() {
+      return WorkspaceView.this.stepBeforePlan();
+    }
+
+    @Override
     public @Nullable String unavailableReason(String id) {
       return WorkspaceView.this.unavailableReason(id);
     }
@@ -2843,6 +2849,8 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
       inspector.refreshDrawingAvailability();
       view3d.renders().cameraHeldChanged();
       fillStatus();
+      // A review that opens or closes changes the Plan pane's next step.
+      refreshPlanLead();
       notifyCommandAvailability();
       stateChanged.run();
     }
@@ -4484,6 +4492,18 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     return null;
   }
 
+  /// What the Plan pane offers before a new plan. An agent turn is still writing, so nothing is
+  /// offered until it ends; then its changes are decided before what they need solved.
+  private @Nullable PlanStep stepBeforePlan() {
+    if (agent != null && agent.turnRunning()) return null;
+    var decision = proposals.decisionLabel();
+    if (decision != null)
+      return new PlanStep(
+          ProposalController.REVIEW, decision, "Decide the changes in Review first.");
+    var solve = siteCommands.solveAvailability().neededSolve();
+    return solve == null ? null : new PlanStep(solve.action(), solve.label(), null);
+  }
+
   /// Unsaved text is a change the facts read from disk have not seen.
   private boolean onlyPlanBuilt() {
     return savedArtifacts.facts().builtSince(inputs.used()) && !editor.hasUnsavedDesignFiles();
@@ -5067,6 +5087,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     if (messages != null) messages.refresh();
     if (inspector != null) inspector.refreshDrawingAvailability();
     if (tools != null) tools.layer().drawingInputChanged();
+    refreshPlanLead();
     notifyCommandAvailability();
     stateChanged.run();
   }

@@ -33,25 +33,46 @@ final class PlanLead extends StudioPanel {
   /// @param server the server Apply would send a plan to, or null when the site has none chosen
   /// @param step the action that moves the design on, or null when there is none
   /// @param currentId the plan the current design would apply, or null when there is none
+  /// @param stepLabel what the step's button says, or null for the action's own name
+  /// @param movedOn whether the newest plan is applied and there is a next step to lead with
   record State(
-      String sentence, @Nullable String server, @Nullable String step, @Nullable String currentId) {
+      String sentence,
+      @Nullable String server,
+      @Nullable String step,
+      @Nullable String currentId,
+      @Nullable String stepLabel,
+      boolean movedOn) {
     static final State NONE = new State("", null, null, null);
 
     State(String sentence, @Nullable String server, @Nullable String step) {
       this(sentence, server, step, null);
+    }
+
+    State(
+        String sentence,
+        @Nullable String server,
+        @Nullable String step,
+        @Nullable String currentId) {
+      this(sentence, server, step, currentId, null, false);
     }
   }
 
   /// What the pane has on show, which decides the title and the buttons.
   ///
   /// @param title the name of the plan or receipt on show, or "No plan yet"
+  /// @param fullTitle the title with the plan's whole id, for the tooltip and a screen reader
   /// @param sentence what to say instead of the current design's sentence, or null for that one
   /// @param earlier whether the plan on show is not the current one
   /// @param receipt whether a receipt is on show, which Apply and Render do not act on
   /// @param noPlan whether there is nothing to show yet
   record Shown(
-      String title, @Nullable String sentence, boolean earlier, boolean receipt, boolean noPlan) {
-    static final Shown NOTHING = new Shown("No plan yet", null, false, false, true);
+      String title,
+      String fullTitle,
+      @Nullable String sentence,
+      boolean earlier,
+      boolean receipt,
+      boolean noPlan) {
+    static final Shown NOTHING = new Shown("No plan yet", "No plan yet", null, false, false, true);
   }
 
   private final JLabel title = Ui.label("", "text-primary");
@@ -62,6 +83,9 @@ final class PlanLead extends StudioPanel {
   private final JButton apply = Buttons.primary("Apply…", Buttons.Height.COMPACT);
   private final JButton render = Buttons.secondary("Render…", Buttons.Height.COMPACT);
   private final JButton step = Buttons.secondary("", Buttons.Height.COMPACT);
+  private final Prose stepBlock = Prose.small("", "text-secondary");
+  private final Prose applied = Prose.small("", "text-secondary");
+  private final JPanel applyRow;
   private final Prose earlier = Prose.small("This is an earlier plan.", "text-secondary");
   private final JButton showCurrent = Buttons.link("Show current plan", Buttons.Height.COMPACT);
   private final JPanel earlierRow;
@@ -91,6 +115,8 @@ final class PlanLead extends StudioPanel {
     render.setName("renderPlan");
     render.getAccessibleContext().setAccessibleName("Render selected plan");
     render.putClientProperty("studio.actionId", "plan.render");
+    stepBlock.setName("planLeadStepReason");
+    applied.setName("planLeadApplied");
     earlier.setName("planLeadEarlier");
     showCurrent.setName("planLeadShowCurrent");
     showCurrent.putClientProperty("studio.actionId", SHOW_CURRENT);
@@ -104,8 +130,19 @@ final class PlanLead extends StudioPanel {
     actionRow = new WrapRow(StudioTheme.px("space-6"), apply, render, step);
     actionRow.setName("selectedPlanActions");
     earlierRow = Ui.column(gap, earlier, Ui.row(0, showCurrent));
+    // The pane decides whether the reason shows, so the header hides the row around it.
+    applyRow = Ui.column(0, applyBlock);
     add(
-        Ui.column(gap, identity, sentence, actionRow, applyBlock, destination, earlierRow),
+        Ui.column(
+            gap,
+            identity,
+            sentence,
+            actionRow,
+            stepBlock,
+            applyRow,
+            destination,
+            applied,
+            earlierRow),
         BorderLayout.CENTER);
     // The header opens the pane, so it keeps the content inset the Site and Inspector panes start
     // at and its title lines up with theirs when the person switches tabs.
@@ -124,28 +161,46 @@ final class PlanLead extends StudioPanel {
     // A recorded sample has no current design of its own to lead with.
     // An applied change is on show by itself there, and needs its name and the way back.
     setVisible(state != State.NONE || shown.receipt());
-    title.setText(shown.title());
+    boolean onCurrent = !shown.earlier() && !shown.receipt();
+    // The next plan leads, and the applied one stays behind it.
+    boolean behind = state.movedOn() && onCurrent && !shown.noPlan();
+    var next = "Next plan";
+    PlanPane.exactText(title, behind ? next : shown.title(), behind ? next : shown.fullTitle());
+    badge.setVisible(!behind);
     sentence.setText(shown.sentence() != null ? shown.sentence() : state.sentence());
     sentence.setVisible(!sentence.getText().isEmpty());
     destination.setText(
         state.server() == null
             ? "Apply asks for a server. None is chosen for this site."
             : "Apply sends this plan to " + state.server() + ".");
-    destination.setVisible(!shown.receipt());
-    earlierRow.setVisible(shown.earlier() || shown.receipt());
+    destination.setVisible(!shown.receipt() && !behind);
+    applied.setText(shown.title() + " is applied. Render and the summary below are about it.");
+    applied.setVisible(behind);
+    earlierRow.setVisible(!onCurrent);
     earlier.setVisible(!shown.receipt());
-    apply.setVisible(!shown.receipt());
+    apply.setVisible(!shown.receipt() && !behind);
+    applyRow.setVisible(!behind);
     render.setVisible(!shown.receipt());
-    action = shown.earlier() || shown.receipt() ? null : state.step();
-    if (action != null && ("server.apply".equals(action) || "plan.render".equals(action)))
-      action = null;
+    showStep(onCurrent ? state.step() : null, behind);
+    restyle();
+  }
+
+  private void showStep(@Nullable String offered, boolean first) {
+    // Apply and Render have buttons of their own.
+    action = "server.apply".equals(offered) || "plan.render".equals(offered) ? null : offered;
     step.setVisible(action != null && Actions.has(action));
+    actionRow.setComponentZOrder(step, first ? 0 : actionRow.getComponentCount() - 1);
+    var reason = (String) null;
     if (action != null && step.isVisible()) {
-      step.setText(Actions.get(action).name());
-      var reason = actions == null ? null : actions.unavailableReason(action);
+      var label = state.stepLabel();
+      step.setText(label != null ? label : Actions.get(action).name());
+      reason = actions == null ? null : actions.unavailableReason(action);
       Buttons.block(step, reason);
     }
-    restyle();
+    // A step the builder waits on says why in words, not only in its tooltip.
+    var said = state.stepLabel() == null || reason == null ? "" : reason;
+    stepBlock.setText(said);
+    stepBlock.setVisible(!said.isEmpty() && !said.equals(sentence.getText()));
   }
 
   /// Apply is the main button while it can open and the lead step is not something else to do

@@ -94,7 +94,11 @@ final class SolveAvailability {
   /// element is selected and solved as its module does it. Several, or one that no module can be
   /// asked for, are solved together.
   WorkspaceToolbar.@Nullable Unselected unselectedNeed() {
-    if (selection.current() != null) return null;
+    return selection.current() != null ? null : neededSolve();
+  }
+
+  /// The solve the design waits for, whatever is selected, or null.
+  WorkspaceToolbar.@Nullable Unselected neededSolve() {
     var needed = solves.needed();
     if (needed.isEmpty()) return null;
     var modules = extensions.get();

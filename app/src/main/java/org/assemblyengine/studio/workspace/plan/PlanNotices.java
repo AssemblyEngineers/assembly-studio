@@ -26,6 +26,10 @@ public final class PlanNotices {
 
     /// The toolbar's next step, or null when it offers none.
     @Nullable String toolbarStep();
+
+    /// What has to happen before a new plan: deciding what is open in Review, or solving what needs
+    /// a solve. Null when neither waits.
+    @Nullable PlanStep stepBeforePlan();
   }
 
   private static final String APPLY_OPENS_REVIEW = "Apply opens a review for this saved plan.";
@@ -153,8 +157,23 @@ public final class PlanNotices {
       current =
           new PlanFreshness.CurrentDesignPlan(
               current.id(), PlanFreshness.nextStep(toolbar), toolbar);
-    var step = current.nextAction() != null ? current.nextAction() : toolbar;
-    pane.lead(leadState(current, server.get(), step, standing.newestPlanId()));
+    var before = commands.stepBeforePlan();
+    var step = before != null ? before.action() : current.nextAction();
+    if (step == null) step = toolbar;
+    var state = leadState(current, server.get(), step, standing.newestPlanId());
+    // Once something else has to happen first, or the design has moved on, an applied plan has
+    // nothing left to do here.
+    boolean movedOn =
+        (before != null || CommandFlow.PLAN.equals(step)) && standing.freshness().facts().applied();
+    var said = before == null ? null : before.sentence();
+    pane.lead(
+        new PlanLead.State(
+            said != null ? said : state.sentence(),
+            state.server(),
+            state.step(),
+            state.currentId(),
+            before == null ? null : before.label(),
+            movedOn));
   }
 
   /// The header state. With no plan matching the design yet (it is edited, being checked, has newer

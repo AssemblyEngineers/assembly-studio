@@ -661,6 +661,18 @@ public final class ProposalController
     return open.isOpen();
   }
 
+  /// What a button that opens Review calls the decision waiting there, or null when none waits. A
+  /// set of solves that has to run again waits for that run, not for a decision.
+  public @Nullable String decisionLabel() {
+    if (!isOpen()) return null;
+    if (solves.batch() != null) return solves.needsRerun() ? null : "Review the solves";
+    if (solves.single() != null) return "Review the job result";
+    var proposal = openedProposal();
+    if (proposal.agentReview()) return "Review the agent’s changes";
+    if (proposal.namedSource().isPresent()) return "Review the proposed changes";
+    return proposal.reopened() ? "Review the changes" : "Review changes since your checkpoint";
+  }
+
   /// The site remains readable while the lock is busy or a restore needs a decision.
   public @Nullable String restoreReason() {
     var reason = pendingRestore == null ? null : pendingRestore.reason();

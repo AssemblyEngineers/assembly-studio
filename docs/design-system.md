@@ -432,6 +432,17 @@ another, with the table's column names as the card's header and the caveat as qu
 both. Apply and Render stay in the pane's header. When the next step is
 Roll back it is as quiet as Show in preview and only opens its review.
 
+The header offers the one next step as a button. While a change waits in Review the button opens it
+and names what waits, such as Review the agent’s changes, and the sentence above says to decide it
+first. Once nothing waits in Review, a solve the design needs comes next: Solve and the element's
+name, or Solve everything out of date when there are several. Create plan follows. An agent turn
+that is still running offers none of the first two. When the newest plan is applied and there is a
+step to take, the header is titled Next plan, the step comes before Render, Apply and the server line
+are left out, and one quiet line names the applied plan that Render and the summary below are about.
+The summary does not offer Create plan a second time while the header does.
+The step runs the same registry action as the menus, with that action's confirmations. A disabled
+review or solve step says why in words. Nothing starts until it is pressed.
+
 Once an Apply or Roll back of the plan on show ends, a banner above the counts says how it went, in
 the words of the command's own window: Applied and checked, Applied, but 3 cells differ, or Studio
 can’t tell if this finished. It carries one next step at most (`WorldChangeResult`), and another
