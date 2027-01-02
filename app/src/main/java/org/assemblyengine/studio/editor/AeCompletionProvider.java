@@ -47,7 +47,10 @@ final class AeCompletionProvider extends DefaultCompletionProvider {
 
     for (var item : result.items()) {
       if (item.insert().startsWith(entered)) {
-        completions.add(new Item(this, item));
+        // The popup sorts by descending relevance, then alphabetically for ties.
+        var choice = new Item(this, item);
+        choice.setRelevance(result.items().size() - completions.size());
+        completions.add(choice);
       }
     }
     return completions;
@@ -76,21 +79,28 @@ final class AeCompletionProvider extends DefaultCompletionProvider {
       var muted = StudioTheme.hex("text-muted");
       // Every server string is escaped: a detail such as `list<block>` would otherwise be read
       // as a tag and vanish.
-      return "<html><body style='padding: "
-          + StudioTheme.px("space-6")
-          + "px'><b><code>"
-          + Html.escape(offered.insert())
-          + "</code></b> · "
-          + Html.escape(offered.detail())
-          + "<p style='color: "
-          + secondary
-          + "'>"
-          + Html.escape(offered.doc()).replace("\n\n", "<br><br>")
-          + "</p><p style='color: "
-          + muted
-          + "'>From "
-          + Html.escape(offered.source())
-          + "</p></body></html>";
+      var html =
+          new StringBuilder("<html><body style='padding: ")
+              .append(StudioTheme.px("space-6"))
+              .append("px'><b><code>")
+              .append(Html.escape(offered.label()))
+              .append("</code></b>");
+      if (!offered.detail().isBlank()) html.append(" · ").append(Html.escape(offered.detail()));
+      if (!offered.doc().isBlank()) {
+        html.append("<p style='color: ")
+            .append(secondary)
+            .append("'>")
+            .append(Html.escape(offered.doc()).replace("\n", "<br>"))
+            .append("</p>");
+      }
+      if (!offered.source().isBlank()) {
+        html.append("<p style='color: ")
+            .append(muted)
+            .append("'>From ")
+            .append(Html.escape(offered.source()))
+            .append("</p>");
+      }
+      return html.append("</body></html>").toString();
     }
   }
 
@@ -134,14 +144,18 @@ final class AeCompletionProvider extends DefaultCompletionProvider {
     private static String itemHtml(
         LanguageServer.Completion offered, String secondary, boolean selected) {
       var member = StudioTheme.hex(selected ? "text-primary" : "syn-member");
+      String mark = offered.required() ? " *" : "";
+      String detail =
+          offered.detail().isBlank() ? "" : "&nbsp;&nbsp;" + Html.escape(offered.detail());
       return "<html><code style='color: "
           + member
           + "'>"
-          + Html.escape(offered.insert())
-          + "</code>&nbsp;&nbsp;<span style='color: "
+          + Html.escape(offered.label())
+          + mark
+          + "</code><span style='color: "
           + secondary
           + "'>"
-          + Html.escape(offered.detail())
+          + detail
           + "</span></html>";
     }
   }
