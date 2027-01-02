@@ -95,6 +95,9 @@ if command[0] == "/usr/bin/true":
     sys.exit(1 if (home / "booting").exists() else 0)
 if command[0] == "/usr/bin/osascript":
     print(1)
+if command[0] == "/bin/sh" and (home / "slow-stop").exists():
+    (home / "stopping").touch()
+    time.sleep(2)
 if command[0] == "/bin/sh" and (home / "machine.pid").exists():
     os.kill(int((home / "machine.pid").read_text()), signal.SIGKILL)
 if command[0] != "/bin/zsh":
@@ -102,6 +105,23 @@ if command[0] != "/bin/zsh":
 script = command[2]
 if "./gradlew" in script:
     (home / "exec.pid").write_text(str(os.getpid()))
+if "tar xf new.tar -C tree" in script and (home / "hang-unpack").exists():
+    command[2] = script.replace(
+        "tar xf new.tar -C tree", 'tar xf new.tar -C tree; touch "$HOME/unpacked"; sleep 60'
+    )
+if "found=()" in script:
+    def alive(name):
+        pid = (home / f"{name}.pid").read_text()
+        ps = ["/bin/ps", "-o", "stat=", "-p", pid]
+        state = subprocess.run(ps, capture_output=True, text=True).stdout.strip()
+        return state != "" and not state.startswith("Z")
+    names = [name for name in ("worker", "child", "stubborn") if alive(name)]
+    (home / "alive-at-fetch").write_text(" ".join(names))
+    if (home / "slow-fetch").exists():
+        seconds = (home / "slow-fetch").read_text()
+        command[2] = script.replace(
+            "found=()", f'sleep {seconds} & echo $! > "$HOME/fetch.pid"; wait\\nfound=()'
+        )
 if "for how in" in script:
     (home / "ending").touch()
     if (home / "unreachable").exists():
@@ -124,6 +144,9 @@ GRADLEW = """
 import os, pathlib, subprocess, sys, time
 home = pathlib.Path(os.environ["HOME"])
 token = sys.argv[1].removeprefix("-PstudioWindowRun=")
+results = pathlib.Path("build/test-results")
+results.mkdir(parents=True, exist_ok=True)
+(results / "run.txt").write_text("this run")
 
 def start(name, *command):
     process = subprocess.Popen(
@@ -131,6 +154,9 @@ def start(name, *command):
         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
     )
     (home / f"{name}.pid").write_text(str(process.pid))
+    # A later run in the same folder replaces the file above. The cleanup needs every process.
+    with (home / "started").open("a") as started:
+        started.write(f"{process.pid}\\n")
 
 def python(name, code, *arguments):
     start(name, sys.executable, "-c", code, *arguments)
@@ -169,6 +195,7 @@ run.RESULTS = run.ROOT / "build" / "window-tests"
 run.OLD_LOCK_FOLDERS = [folder / "user-tmp", folder / "private-tmp"]
 run.send_inputs = lambda name: {}
 run.END_TIMEOUT = int(os.environ.get("END_TIMEOUT", run.END_TIMEOUT))
+run.FETCH_TIMEOUT = int(os.environ.get("FETCH_TIMEOUT", run.FETCH_TIMEOUT))
 run.JAVA = os.environ.get("MACHINE_JAVA", run.JAVA)
 sys.exit(run.main())
 """
@@ -247,9 +274,11 @@ class RunTest(unittest.TestCase):
                 os.killpg(process.pid, signal.SIGKILL)
                 process.wait()
         for home in self.homes:
-            for file in home.glob("*.pid"):
-                if file.read_text() and running(int(file.read_text())):
-                    os.kill(int(file.read_text()), signal.SIGKILL)
+            started = home / "started"
+            pids = started.read_text().split() if started.exists() else []
+            for pid in pids + [file.read_text() for file in home.glob("*.pid")]:
+                if pid and running(int(pid)):
+                    os.kill(int(pid), signal.SIGKILL)
 
     def wait_for(self, condition, what):
         deadline = time.monotonic() + 30
@@ -436,6 +465,105 @@ class RunTest(unittest.TestCase):
         os.kill(process.pid, signal.SIGINT)
         self.finish(process, 130)
         self.assert_ended(home, "machine")
+
+    def stop_while_unpacking(self, home):
+        (home / "hang-unpack").touch()
+        process = self.begin(home)
+        self.wait_for((home / "unpacked").exists, "the unpacking")
+        os.kill(process.pid, signal.SIGINT)
+        self.finish(process, 130)
+        (home / "hang-unpack").unlink()
+        (home / "unpacked").unlink()
+
+    def test_a_stopped_sending_leaves_nothing_that_a_later_run_keeps(self):
+        home = self.home()
+        (home / "finish").touch()
+        self.finish(self.begin(home), 3)
+        branch = self.folder / "checkout" / "branch"
+        branch.mkdir()
+        (branch / "Gone.java").write_text("class Gone {}")
+        self.stop_while_unpacking(home)
+        [tree] = home.glob("studio-*/tree")
+        self.assertTrue((tree / "branch" / "Gone.java").exists())
+        shutil.rmtree(branch)
+        self.finish(self.begin(home), 3)
+        self.assertFalse((tree / "branch" / "Gone.java").exists())
+        self.assertTrue((tree / "gradlew").exists())
+
+    def test_a_name_that_changes_between_file_and_folder_can_still_be_sent(self):
+        home = self.home()
+        (home / "finish").touch()
+        swap = self.folder / "checkout" / "swap"
+        swap.write_text("a file")
+        self.finish(self.begin(home), 3)
+        swap.unlink()
+        swap.mkdir()
+        (swap / "Inner.java").write_text("class Inner {}")
+        self.stop_while_unpacking(home)
+        self.finish(self.begin(home), 3)
+        shutil.rmtree(swap)
+        swap.write_text("a file")
+        self.stop_while_unpacking(home)
+        self.finish(self.begin(home), 3)
+
+    def test_the_run_is_ended_before_its_results_are_fetched(self):
+        home = self.home()
+        (home / "finish").touch()
+        self.finish(self.begin(home), 3)
+        self.assertEqual("", (home / "alive-at-fetch").read_text())
+
+    def test_a_limit_that_passes_during_the_fetch_keeps_the_result(self):
+        home = self.home()
+        (home / "finish").touch()
+        (home / "slow-fetch").write_text("7")
+        said = self.finish(self.begin(home, "--limit", "0.1"), 3)
+        self.assertIn("Reports and images", said)
+        results = self.folder / "checkout" / "build" / "window-tests"
+        self.assertEqual("this run", (results / "build/test-results/run.txt").read_text())
+
+    def test_the_fetch_has_a_time_limit(self):
+        home = self.home()
+        (home / "finish").touch()
+        (home / "slow-fetch").write_text("20")
+        said = self.finish(self.begin(home, FETCH_TIMEOUT="2"), 1)
+        self.assertIn("exit code 3, but its results could not be fetched within 2 seconds", said)
+        self.assert_ended(home, "fetch")
+
+    def test_a_signal_during_the_fetch_ends_it(self):
+        home = self.home()
+        (home / "finish").touch()
+        (home / "slow-fetch").write_text("60")
+        process = self.begin(home)
+        pid = home / "fetch.pid"
+        self.wait_for(lambda: pid.exists() and pid.read_text(), "the fetch")
+        os.kill(process.pid, signal.SIGINT)
+        self.finish(process, 130)
+        self.assert_ended(home, "fetch")
+        self.assert_running(home, *self.IDLE)
+
+    def test_a_signal_while_a_finished_run_is_ended_names_the_result(self):
+        home = self.home()
+        # This run starts the machine, so its ending also shuts the machine down.
+        for name in ("booting", "finish", "slow-stop"):
+            (home / name).touch()
+        process = self.begin(home)
+        self.wait_for((home / "machine.pid").exists, "the machine")
+        (home / "booting").unlink()
+        self.wait_for((home / "stopping").exists, "the shutdown")
+        os.kill(process.pid, signal.SIGINT)
+        said = self.finish(process, 128 + signal.SIGINT)
+        self.assertIn("Reports and images", said)
+
+    def test_waiting_for_the_lock_does_not_count_against_the_limit(self):
+        home = self.home()
+        (home / "finish").touch()
+        (self.folder / "private-tmp").mkdir()
+        with (self.folder / "private-tmp" / "studio-window-tests.lock").open("w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            process = self.begin(home, "--limit", "0.1")
+            self.wait_for(lambda: "Waiting" in process.output.read_text(), "it to wait")
+            time.sleep(7)
+        self.finish(process, 3)
 
     def test_runs_with_different_temporary_folders_take_turns(self):
         first_home, second_home = self.home("first"), self.home("second")

@@ -56,6 +56,9 @@ LIMIT_MINUTES = 90
 # lock for ever.
 DUMP_TIMEOUT = 60
 END_TIMEOUT = 30
+# Seconds for bringing the results back. A full set of images is large, so only a machine that
+# stopped sending should reach it.
+FETCH_TIMEOUT = 600
 # Copies of this script in other checkouts take one lock, in the temporary folder that they are run
 # with: the user's own, which TMPDIR does not move when asked for by this number
 # (_CS_DARWIN_USER_TEMP_DIR), or /private/tmp.
@@ -279,8 +282,16 @@ def send(folder):
             tar tf new.tar | sort > new.txt
             # Files that left the checkout since the last run would still be compiled.
             if [ -f sent.txt ]; then
-              comm -23 sent.txt new.txt | (cd tree; while IFS= read -r gone; do rm -f -- "$gone"; done)
+              # A stopped sending can list a name that is a folder by now, or lies under a file.
+              comm -23 sent.txt new.txt | (cd tree; while IFS= read -r gone; do
+                if [ -f "$gone" ] || [ -L "$gone" ]; then rm -f -- "$gone"; fi
+              done)
             fi
+            # Unpacking can be stopped halfway. Listing the new files first lets a later run remove
+            # them, even if they have left the checkout by then.
+            touch sent.txt
+            sort -u sent.txt new.txt > both.txt
+            mv both.txt sent.txt
             tar xf new.tar -C tree
             rm new.tar
             mv new.txt sent.txt
@@ -370,6 +381,7 @@ def fetch(folder):
             stdin=subprocess.DEVNULL,
             stdout=archive,
             check=True,
+            timeout=FETCH_TIMEOUT,
         )
         archive.seek(0)
         with tarfile.open(fileobj=archive) as tar:
@@ -545,10 +557,20 @@ def run(tasks, limit):
             ./gradlew -PstudioWindowRun={RUN} {shlex.join(tasks)}
             """
         result = guest(script, stdin=subprocess.DEVNULL).returncode
+        # The limit is for the run. What follows has limits of its own and must not lose the result.
+        signal.setitimer(signal.ITIMER_REAL, 0)
         # A tart exec that broke off leaves the tests running, and they would still be writing.
         end_run()
+        try:
+            fetch(folder)
+        except subprocess.TimeoutExpired:
+            say(
+                f"The run ended with exit code {result}, but its results could not be fetched "
+                f"within {FETCH_TIMEOUT} seconds."
+            )
+            return 1
+        # Only now: a fetch that was stopped leaves its tar running in the machine.
         ended = True
-        fetch(folder)
     except PastLimit:
         report_past_limit(limit, started)
         return 124

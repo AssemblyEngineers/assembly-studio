@@ -155,9 +155,10 @@ The 3D view is drawn without graphics hardware there, so its captures are slow a
 Reports and images come back to `build/window-tests/`. `--setup` needs [Tart](https://tart.run) and
 leaves a machine named `studio-window-tests`; `tart delete` removes it.
 
-Runs take turns: a second one waits, whichever checkout or `TMPDIR` it starts from. A run that has
-had the machine for 90 minutes is ended, and `--limit MINUTES` sets another limit. It exits with 124
-and brings back only the threads of its Java processes, in `build/window-tests/thread-dump.txt`.
+Runs take turns: a second one waits, whichever checkout or `TMPDIR` it starts from. A run whose tasks
+have not finished 90 minutes after it got the machine is ended, and `--limit MINUTES` sets another
+limit. It exits with 124 and brings back only the threads of its Java processes, in
+`build/window-tests/thread-dump.txt`.
 Ending a run with Ctrl+C or SIGTERM, or at its limit, also ends its Gradle client and test processes
 inside the machine and leaves the idle Gradle daemon. If the machine no longer answers, the runner
 says so and gives a command that lists what may still be running. It cannot do any of this when it
