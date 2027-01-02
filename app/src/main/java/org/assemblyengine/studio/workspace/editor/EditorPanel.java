@@ -2601,6 +2601,13 @@ public final class EditorPanel extends ToolWindow
     var locked = loaded.readOnlyReason();
     if (locked != null) tab.lockReadOnly(locked);
     gate.release(tab);
+    attachLocationEditor(tab, loaded, taken || follows);
+    return tab;
+  }
+
+  /// Attach the editor to history and open its document before enabling live completion.
+  private void attachLocationEditor(Tab tab, StudioDocument loaded, boolean served) {
+    var file = tab.editor.file();
     if (file.toString().endsWith(".aekit") && !site.isDemo()) offerGrid(tab);
     tab.editor.area().setLineWrap(softWrap);
     designHistory.attach(tab.editor);
@@ -2611,12 +2618,11 @@ public final class EditorPanel extends ToolWindow
       designHistory.invalidateRedo(List.of(tab.editor.file()));
     });
     if (tab.editor.isDesignFile()) lsp.openDocument(file, loaded.text());
-    if (!site.isDemo() && (taken || follows))
+    if (!site.isDemo() && served)
       tab.editor.useLiveCompletion(
           () -> language.wordTyped(tab.editor), () -> language.dismissCompletion(tab.editor));
     installActionBindings(tab.editor);
     observeLocationTab(tab);
-    return tab;
   }
 
   private boolean registerOpenedDesign(Path file) {
