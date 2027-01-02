@@ -9,6 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.awt.Component;
 import java.awt.Container;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -267,6 +268,55 @@ class ListDraftTest {
           edits.getLast());
       assertNull(note(form, "extra"));
     });
+  }
+
+  @Test
+  void aRefusedTextDoesNotCoverTheRowThatTakesItsPlace() throws Exception {
+    onEdt(() -> {
+      var form = open(null, list("extra", List.of(BLOCK), blocks("stone", "dirt", "sand")));
+      answer = new MemberForm.Submission(false, "Refused");
+      type(form, "field-extra-1-block", "Oak Planks");
+      press(form, "add-extra");
+      assertEquals(
+          List.of("minecraft:stone", "minecraft:dirt", "minecraft:sand", ""), shownBlocks(form));
+      press(form, "remove-extra-0");
+      assertEquals(List.of("minecraft:dirt", "minecraft:sand", ""), shownBlocks(form));
+      answer = MemberForm.Submission.APPLIED;
+      type(form, "field-extra-2-block", "minecraft:clay");
+      assertEquals(Optional.of(blocks("dirt", "sand", "clay")), edits.getLast());
+    });
+  }
+
+  @Test
+  void aRefusedTextInADraftMovesWithItsRow() throws Exception {
+    onEdt(() -> {
+      var form = open(null, list("extra", List.of(BLOCK), blocks("dirt", "stone", "clay")));
+      press(form, "add-extra");
+      answer = new MemberForm.Submission(false, "Refused");
+      type(form, "field-extra-3-block", "Gravel Typo");
+      type(form, "field-extra-1-block", "Oak Planks");
+      press(form, "remove-extra-0");
+      assertEquals(List.of("Oak Planks", "minecraft:clay", "Gravel Typo"), shownBlocks(form));
+      answer = MemberForm.Submission.APPLIED;
+      press(form, "remove-extra-2");
+      assertEquals(
+          Optional.of(rows(row("block", "Oak Planks"), row("block", "minecraft:clay"))),
+          edits.getLast());
+    });
+  }
+
+  private static MemberValue blocks(String... names) {
+    return new MemberValue.RecordsValue(
+        Arrays.stream(names).map(name -> row("block", "minecraft:" + name)).toList());
+  }
+
+  private static List<String> shownBlocks(MemberForm form) {
+    var shown = new ArrayList<String>();
+    for (int i = 0; ; i++) {
+      var field = find(form, "field-extra-" + i + "-block", JTextField.class);
+      if (field == null) return shown;
+      shown.add(field.getText());
+    }
   }
 
   @Test

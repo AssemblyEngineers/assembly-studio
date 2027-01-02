@@ -229,6 +229,7 @@ final class EditSubmissions {
       case HELD -> {
         if (edit.text() != null) ValueControl.accept(edit.text(), edit.text().getText());
         refusals.clear(edit.address());
+        if (movesRows(edit, structural)) forgetTyped(m.name());
         outcome.held(edit, m, structural);
       }
       case UNCHANGED -> {
@@ -243,13 +244,27 @@ final class EditSubmissions {
         if (draft != null && list) {
           // Rows are added and removed on screen now, not when the save succeeds. A later edit
           // names its row by the place on screen, which has to be the draft's also after a refusal.
-          if (structural && edit.text() == null && edit.kit() == null) outcome.held(edit, m, true);
-          else values.startDraft(draft.showing(edit.value()));
+          if (movesRows(edit, structural)) {
+            forgetTyped(m.name());
+            outcome.held(edit, m, true);
+          } else values.startDraft(draft.showing(edit.value()));
         }
         // Saving a drafted list also takes away its note and its Cancel button.
         send(m, edit, structural || draft != null && list);
       }
     }
+  }
+
+  /// Whether the edit came from a button that adds or removes rows, not from a field or a choice.
+  private static boolean movesRows(MemberInputs.Edit edit, boolean structural) {
+    return structural && edit.text() == null && edit.kit() == null;
+  }
+
+  /// Refused text is remembered by its row number. Once rows move, putting it back would show it on
+  /// another row and hide that row's own value.
+  private void forgetTyped(String member) {
+    submitted.remove(member);
+    kept.remove(member);
   }
 
   private Decision decide(Member m, @Nullable MemberValue next) {
