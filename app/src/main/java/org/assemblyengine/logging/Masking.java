@@ -17,8 +17,8 @@ import java.util.regex.Pattern;
 /// Every pattern is bounded or possessive, so that a long line takes no more time than its length.
 final class Masking {
   /// What to look for, and what stands there instead.
-  private record Rule(Pattern pattern, String replacement) {
-    String apply(String text) {
+  record Rule(Pattern pattern, String replacement) {
+    String apply(CharSequence text) {
       return pattern.matcher(text).replaceAll(replacement);
     }
   }
@@ -52,8 +52,11 @@ final class Masking {
   private static final String KEY_NAME =
       "(?:(?:(?<![A-Za-z])|(?<=\\\\[nrt]))(?i:key)|(?<=[a-z])Key|(?i:serverkey)|(?<=-D)key)";
   // A word that is long enough for a key. With a dot or a slash in it, it needs a digit as well, or
-  // it may be the name of a class or a path.
-  private static final String LONG_KEY = "[\"'`]?(?:[\\w-]{32}|(?=[^\\s\\d]*+\\d)[\\w.~+/-]{32})";
+  // it may be the name of a class or a path. The search for the digit ends at any blank, also at
+  // one
+  // that does not break the line, or it would run on to the end of the text from every key.
+  private static final String LONG_KEY =
+      "[\"'`]?(?:[\\w-]{32}|(?=[^\\s\\h\\d]*+\\d)[\\w.~+/-]{32})";
   // What else the Engine calls a key: a fingerprint and the keys of transactions. A server's key
   // has no colon, so it never looks like one of these.
   private static final String OTHER_KEY =
@@ -180,6 +183,11 @@ final class Masking {
       }
     }
     rules.addAll(RULES);
+  }
+
+  /// The rules in the order in which they apply, so that a test can count what each of them reads.
+  List<Rule> rules() {
+    return List.copyOf(rules);
   }
 
   /// The text without what the rules find.

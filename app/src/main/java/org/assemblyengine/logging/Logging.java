@@ -26,7 +26,8 @@ public final class Logging {
 
   /// Starts logging. From here on, every line is written shortly after it is logged, and the last
   /// ones when the process ends, be it in order, through an uncaught exception or on a signal. Only
-  /// a process that is killed or halted loses the lines it logged in its last moment.
+  /// a process that is killed, or that halts itself without [#writeOut()], loses the lines it
+  /// logged in its last moment.
   ///
   /// A log that cannot be written is not reported and changes nothing else for the program.
   ///
@@ -60,6 +61,13 @@ public final class Logging {
     if (current == null) return;
     String thread = Thread.currentThread().getName();
     current.writer().log(new LogLine(current.clock().instant(), level, thread, logger, text));
+  }
+
+  /// Gives the lines logged so far a short time to be written, for a program that is about to halt
+  /// itself: a halt runs no shutdown hooks. Does nothing in a process that does not log.
+  public static void writeOut() {
+    Running current = running;
+    if (current != null) finish(current.writer());
   }
 
   /// Gives the last lines time to be written while the process ends.

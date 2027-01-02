@@ -120,7 +120,7 @@ final class LogWriter {
     // TokenReader would make the first word look like a secret.
     String masked =
         ("[" + process + " " + masking.mask(line.thread()) + "] ")
-            + (line.logger() + ": " + masking.mask(text));
+            + (line.logger() + ": " + line.shortened(masking.mask(text)));
     var entry = new StringBuilder(masked.length() + 64);
     TIME.formatTo(line.time().atZone(zone), entry);
     entry.append(' ').append(line.level()).append(' ');

@@ -1,19 +1,21 @@
 {
   "jdk_feature": "25",
-  "launcher_sha256": "38d07cc50a1c1eee01fe8e0e2201b60910bafbea596f010de3a6ed3bfc5ff69d",
+  "launcher_sha256": "5324404718ce50641f03b18bb7bbde4318762d0d772c49b927c1f9b9d628bbe5",
   "runtime_sha256": {
     "authoring-api.jar": "97ee9a7d0e44b951da92a0ae072b7019d1a89cfc712264d4fb6cf85590840fa1",
-    "authoring.jar": "85cd0a27eec9a92efc42b85460febafb11d17068d718c1518632c32f844ace63",
+    "authoring.jar": "e320159e066c94802e8f6b3527fcb40fd0a0804fc5e03d922c21280657961e98",
     "canonical-json.jar": "3779dbe16dcd364e83c23cccb58f2d52ce21855fc6a3489ebeadd5528b6c09d1",
-    "cli.jar": "7f4ba06e5bedefa6841a026fa93b9be35074bcc62aa2a5a75c298bb49554df88",
-    "engine.jar": "ef4d34047c6bed142a41d906d473aeafc26caae1f2559b890289b87b02e6c892",
+    "cli.jar": "2ae2343f6e8624e36f6aa891e7506ba4fd10cf8cde3a6c0d84bf736bc880bc9a",
+    "engine.jar": "678d8c1078d50655c233c8dd78e2418a9d1c512c8531c3f8661071d5beb6be14",
     "extension-api.jar": "e046aa768086562566c8aca690f317032e96b032d6a6725d627aaf87ef2c4bd8",
-    "lsp.jar": "d5d4cd74d96d9de155153f303afad8e6de04ebfdfdf7c02b37507250fe72abbd",
+    "logging.jar": "87b246fd1d813c0ddf29ef423a8126d81526fcef8456143f2775541bbcf4524f",
+    "lsp.jar": "3f1a80960023cd95499a2ff77417f9d8a2d4ac16027adc85e128ea72b728fe1f",
     "picocli-4.7.7.jar": "f86e30fffd10d2b13b8caa8d4b237a7ee61f2ffccf5b1941de718b765d235bf8",
-    "serve.jar": "9d337e945b39d5d4e6cb6771cecf950baaeed26d0b23905e86ecac7826b74441",
+    "serve.jar": "f86920ed6dd21f7c8cca2eb44597643e4e786f9a90d6f4ab04aaa45555be1f87",
+    "slf4j-api-2.0.20.jar": "7e1446499b359675d8aabe6af2de86b85e72ae8a2a932c0b40d0e5ba57097439",
     "sync-protocol.jar": "6fd1d0315b4b9d21bf5eea0a92febc731cb26a7edd24d9aee8d7a664f5bdf6a1",
     "workspace.jar": "dd3ff0eeb17860fa209ec1fb1310ce4b48aa855df2b5de9af6cf3995c262b28c",
     "world.jar": "0560da1f0dcf5972a49227ffb05f21cb23b8ef6484aee0df3a587d7b553c3719"
   },
-  "source_revision": "7edfefe11b2d5d211555305967e52b6e16ede22a"
+  "source_revision": "87e36f817a01311d79915647789f9e0b1743dfc7"
 }
