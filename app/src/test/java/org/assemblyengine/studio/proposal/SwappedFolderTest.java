@@ -4,9 +4,11 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 import static java.nio.file.LinkOption.NOFOLLOW_LINKS;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.channels.FileChannel;
 import java.nio.file.CopyOption;
 import java.nio.file.Files;
@@ -27,6 +29,7 @@ import java.util.concurrent.Callable;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
@@ -297,6 +300,33 @@ class SwappedFolderTest {
           arena.leaveEarlierAccept(arena.open().checkpointBeforeSolve());
           return () -> arena::open;
         });
+  }
+
+  // Plant: a finally that removes the work folder puts what stops it in place of the failure.
+  @ParameterizedTest
+  @EnumSource(Kind.class)
+  void whatStopsTheCleanupDoesNotReplaceWhyAnAcceptStopped(Kind kind) throws IOException {
+    var arena = new Arena(temp.toRealPath(), kind);
+    var proposal = arena.open();
+    var swapped = new AtomicBoolean();
+    // The first write into the work folder puts a link where that folder was, then stops.
+    Consumer<String> stop =
+        operation -> {
+          if (!operation.startsWith("write .solver-accept-")) return;
+          if (!swapped.compareAndSet(false, true)) return;
+          var work = arena.root.resolve(operation.split("[ /]")[1]);
+          try {
+            Files.move(work, arena.aside);
+            Files.createSymbolicLink(work, arena.aside);
+          } catch (IOException failure) {
+            throw new UncheckedIOException(failure);
+          }
+          throw new Crash();
+        };
+
+    assertThrows(Crash.class, () -> watching(stop, () -> arena.accept(proposal)));
+
+    assertTrue(swapped.get(), "The swap did not take place.");
   }
 
   private static void crashes(Action action) throws IOException {
