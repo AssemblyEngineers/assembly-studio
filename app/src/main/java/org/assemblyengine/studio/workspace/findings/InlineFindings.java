@@ -1,7 +1,9 @@
 package org.assemblyengine.studio.workspace.findings;
 
 import java.awt.Rectangle;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.function.Consumer;
@@ -94,7 +96,7 @@ public final class InlineFindings {
     line = active.area().getCaretLineNumber();
     var opened = new FindingCard(message(shown), () -> run.accept("finding.close"));
     card = opened;
-    if (navigation != null) opened.links(diagnosticOf(shown), navigation);
+    if (navigation != null) opened.links(diagnosticOf(shown), navigation, relatedAt(active, shown));
     opened.bindFindingKeys(run::accept);
     active.showCard(line, opened, false);
     opened.scrollRectToVisible(new Rectangle(opened.getSize()));
@@ -172,6 +174,29 @@ public final class InlineFindings {
     });
     if (text != null) addRelatedMarks(active, text, lineMarks);
     active.findingMarks(lineMarks);
+  }
+
+  /// A line has one gutter mark. Its card also offers every other finding linked to the line.
+  private List<FindingCard.RelatedAction> relatedAt(AeEditor active, Findings.Finding shown) {
+    var others = new ArrayList<FindingCard.RelatedAction>();
+    var text = active.area().getText();
+    for (var live : findings.live()) {
+      if (live.equals(shown)) continue;
+      var diagnostic = diagnosticOf(live);
+      for (var link : diagnostic.related()) {
+        if (line != link.range().line()
+            || !active.file().equals(link.file())
+            || !link.matches(text)) continue;
+        others.add(
+            new FindingCard.RelatedAction(
+                link.label(),
+                () -> {
+                  if (lsp.diagnostics().contains(diagnostic)
+                      && link.matches(active.area().getText())) open.accept(live);
+                }));
+      }
+    }
+    return others;
   }
 
   private void addRelatedMarks(AeEditor active, String text, Map<Integer, FindingMark> lineMarks) {

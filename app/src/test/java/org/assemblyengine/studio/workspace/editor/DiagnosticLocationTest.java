@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.file.Path;
 import java.util.stream.Stream;
+import org.assemblyengine.studio.lsp.FindingPlace;
 import org.assemblyengine.studio.lsp.LanguageServer.Diagnostic;
 import org.assemblyengine.studio.serve.StopPlace;
 import org.junit.jupiter.api.Test;
@@ -79,6 +80,17 @@ class DiagnosticLocationTest {
     assertTrue(DiagnosticLocation.from(diagnostic("x", 0, 0, 0)).orElseThrow().fits(""));
     assertFalse(DiagnosticLocation.from(diagnostic("x", 0, 0, 1)).orElseThrow().fits(""));
     assertFalse(DiagnosticLocation.from(diagnostic("x", 0, 1, 1)).orElseThrow().fits(""));
+  }
+
+  @Test
+  void aClosedLinkCannotSelectTextFromAChangedFile() {
+    var link =
+        new FindingPlace(
+            Path.of("piece.ae"), new Diagnostic.SourceRange(3, 7, 12), "Also here", null);
+    var point = DiagnosticLocation.from(link);
+    assertTrue(point.approximate());
+    assertFalse(link.matches("new"));
+    assertEquals(point, point.resolveIn("new"));
   }
 
   @Test

@@ -2,6 +2,7 @@ package org.assemblyengine.studio.workspace.findings;
 
 import java.awt.BorderLayout;
 import java.awt.KeyboardFocusManager;
+import java.util.List;
 import javax.swing.AbstractAction;
 import javax.swing.BorderFactory;
 import javax.swing.KeyStroke;
@@ -57,17 +58,31 @@ final class FindingCard extends StudioPanel {
             });
   }
 
-  void links(Diagnostic diagnostic, FindingNavigation navigation) {
-    if (diagnostic.related().isEmpty() && diagnostic.primaryLabel().isBlank()) return;
+  record RelatedAction(String label, Runnable open) {}
+
+  void links(Diagnostic diagnostic, FindingNavigation navigation, List<RelatedAction> others) {
+    if (diagnostic.related().isEmpty() && diagnostic.primaryLabel().isBlank() && others.isEmpty())
+      return;
     var links = Ui.column(StudioTheme.px("space-2"));
     if (!diagnostic.primaryLabel().isBlank())
       links.add(Prose.small(diagnostic.primaryLabel(), "text-secondary"));
     for (var place : diagnostic.related()) {
+      if (!place.confirmed()) {
+        links.add(Prose.small(place.label(), "text-secondary"));
+        continue;
+      }
       var button = Buttons.link(place.label(), Buttons.Height.COMPACT);
       button.setName("findingRelatedSource");
       button.setActionCommand("finding.go-to-source");
       button.setToolTipText(place.file() + " (" + (place.range().line() + 1) + ")");
       button.addActionListener(e -> navigation.related(diagnostic, place));
+      links.add(button);
+    }
+    for (var other : others) {
+      var button = Buttons.link(other.label(), Buttons.Height.COMPACT);
+      button.setName("findingOnSameLine");
+      button.setActionCommand("finding.go-to-source");
+      button.addActionListener(e -> other.open().run());
       links.add(button);
     }
     add(links, BorderLayout.SOUTH);

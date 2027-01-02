@@ -942,6 +942,10 @@ public final class AllFindings {
         if (!diagnostic.primaryLabel().isBlank())
           column.add(Prose.small(diagnostic.primaryLabel(), "text-secondary"));
         for (var link : diagnostic.related()) {
+          if (!link.confirmed()) {
+            column.add(Prose.small(link.label(), "text-secondary"));
+            continue;
+          }
           addAction(
               "finding.go-to-source",
               link.label(),

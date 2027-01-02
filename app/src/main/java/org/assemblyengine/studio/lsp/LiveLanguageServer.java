@@ -1061,8 +1061,11 @@ public final class LiveLanguageServer implements LanguageServer {
       Status report, Map<String, @Nullable Object> params, long epoch) {
     // receive checked the transport before parsing. A restart can intervene before publication.
     if (!currentConnection(epoch)) return false;
-    if (inputs.accountsForSavedInputs(report.context())
-        && statusCoversOpenText(params.get("versions"))) documents.retireFindingsAwaitingStatus();
+    boolean matched =
+        inputs.accountsForSavedInputs(report.context())
+            && statusCoversOpenText(params.get("versions"));
+    if (matched) documents.retireFindingsAwaitingStatus();
+    documents.settleLinks(matched);
     notices.clearCompile();
     status = report;
     statusVersions = params.get("versions");
@@ -1262,7 +1265,7 @@ public final class LiveLanguageServer implements LanguageServer {
       buffers = documents.openBuffers();
     }
     return publishDiagnostics(
-        epoch, publication, decoder.decode(publication, document, raw, buffers));
+        epoch, publication, decoder.decode(publication, document, raw, buffers), buffers);
   }
 
   private synchronized @Nullable Publication diagnosticPublication(
@@ -1271,8 +1274,13 @@ public final class LiveLanguageServer implements LanguageServer {
   }
 
   private synchronized boolean publishDiagnostics(
-      long epoch, Publication publication, List<Diagnostic> list) {
-    return currentConnection(epoch) && documents.finishPublication(publication, list);
+      long epoch,
+      Publication publication,
+      List<Diagnostic> list,
+      Map<Path, DocumentLifecycle.Buffer> buffers) {
+    if (!currentConnection(epoch)) return false;
+    // A related buffer can change while decoding reads a saved file outside the lock.
+    return documents.finishPublication(publication, list, buffers.equals(documents.openBuffers()));
   }
 
   private void refreshForDesignCheck() {

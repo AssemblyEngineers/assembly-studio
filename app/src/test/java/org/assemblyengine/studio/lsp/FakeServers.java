@@ -39,6 +39,7 @@ public final class FakeServers implements TestExecutionExceptionHandler, AfterEa
           k,v=line.decode().split(':',1); headers[k.lower()]=v.strip()
         return json.loads(sys.stdin.buffer.read(int(headers['content-length'])))
       def finding(f):
+        if isinstance(f,dict): return f
         return {'range':{'start':{'line':f[1],'character':f[2]},'end':{'line':f[1],'character':f[3]}},'severity':1,'code':'AE1','message':f[0],'data':{'cause':'test','member':None}}
       generation=0; pending=[]; snap=None; reg=None
       while True:

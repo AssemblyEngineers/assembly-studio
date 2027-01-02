@@ -93,7 +93,9 @@ public final class FindingNavigation {
   }
 
   public void related(LanguageServer.Diagnostic diagnostic, FindingPlace link) {
-    if (diagnostic.related().contains(link))
+    if (link.confirmed()
+        && diagnostic.related().contains(link)
+        && (link.source() != null || lsp.buffer(link.file()).isEmpty()))
       checked(
           DiagnosticLocation.from(link),
           () ->

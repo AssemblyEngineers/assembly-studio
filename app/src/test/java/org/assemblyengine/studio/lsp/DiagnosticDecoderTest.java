@@ -130,7 +130,8 @@ class DiagnosticDecoderTest {
             .decode(
                 new DocumentLifecycle.Publication(Path.of("first.ae"), null, null, 0),
                 file.toUri(),
-                List.of(first, finding(2, Map.of())));
+                List.of(first, finding(2, Map.of())),
+                Map.of(Path.of("second.ae"), new DocumentLifecycle.Buffer("😀amber", 1)));
     assertEquals(2, result.size());
     assertEquals("Repeated name", result.getFirst().primaryLabel());
     var links = result.getFirst().related();

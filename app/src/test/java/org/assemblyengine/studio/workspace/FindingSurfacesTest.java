@@ -128,9 +128,79 @@ class FindingSurfacesTest {
         assertEquals(0, editor.area().getCaretPosition());
         assertEquals(text.substring(0, 10), editor.area().getSelectedText());
       });
+      var collision = new Diagnostic("piece.ae", 0, 0, 4, 1, "AE1001", null, null, "Local error");
+      surface.language.diagnostics = List.of(collision, first);
+      surface.language.fire();
+      surface.await(() -> FindingsTestHooks.live(surface.view.allFindings()).size() == 2);
+      SwingUtilities.invokeAndWait(() -> editor.openFindingAt(0));
+      surface.await(editor::cardOpen);
+      SwingUtilities.invokeAndWait(() -> {
+        var other =
+            assertInstanceOf(AbstractButton.class, named(editor.area(), "findingOnSameLine"));
+        assertEquals("Also named sample", other.getText());
+        other.doClick();
+      });
+      surface.await(() ->
+          surface.editor.selectedEditor().file().equals(Path.of("site.ae"))
+              && surface.editor.selectedEditor().cardOpen());
       surface.language.diagnostics = List.of();
       surface.language.fire();
       surface.await(() -> !editor.hasFindingAt(0));
+    }
+  }
+
+  @Test
+  void aChangedClosedFileOpensAtAClampedPointWithoutMarkingNewText() throws Exception {
+    try (var surface = new Surface(Theme.DARK, "", false)) {
+      var file = Path.of("piece.ae");
+      surface.await(() -> file.equals(surface.editor.currentFile()));
+      SwingUtilities.invokeAndWait(() -> {
+        assertTrue(surface.editor.closeCurrent());
+        surface.editor.open(Path.of("site.ae"));
+      });
+      surface.await(() -> Path.of("site.ae").equals(surface.editor.currentFile()));
+      var place = new FindingPlace(file, new Diagnostic.SourceRange(3, 6, 11), "Also here", null);
+      var first =
+          new Diagnostic(
+              "site.ae",
+              0,
+              5,
+              9,
+              1,
+              "AE2005",
+              null,
+              null,
+              "Repeated name",
+              null,
+              "",
+              "",
+              null,
+              true,
+              null,
+              null,
+              null,
+              new Diagnostic.Evidence(0, "First name", List.of(place), "site test {}\n"));
+      surface.language.diagnostics = List.of(first);
+      surface.language.fire();
+      surface.await(() -> surface.editor.selectedEditor().hasFindingAt(0));
+      SwingUtilities.invokeAndWait(() -> surface.editor.selectedEditor().openFindingAt(0));
+      surface.await(() -> surface.editor.selectedEditor().cardOpen());
+      Files.writeString(root.resolve(file), "new");
+      SwingUtilities.invokeAndWait(() -> {
+        var button =
+            assertInstanceOf(
+                AbstractButton.class,
+                named(surface.editor.selectedEditor().area(), "findingRelatedSource"));
+        button.doClick();
+      });
+      surface.await(() -> file.equals(surface.editor.currentFile()));
+      SwingUtilities.invokeAndWait(() -> {
+        var editor = surface.editor.selectedEditor();
+        assertEquals("new", editor.area().getText());
+        assertEquals(3, editor.area().getCaretPosition());
+        assertNull(editor.area().getSelectedText());
+        assertFalse(editor.hasFindingAt(0));
+      });
     }
   }
 

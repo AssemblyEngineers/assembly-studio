@@ -15,6 +15,36 @@ import org.junit.jupiter.api.io.TempDir;
 
 class FindingFixTest {
   @Test
+  void theRequestKeepsBothLinesOfTheReportedRange(@TempDir Path root) {
+    var file = Path.of("piece.ae");
+    var diagnostic =
+        new Diagnostic(
+            file.toString(),
+            2,
+            4,
+            1,
+            1,
+            "AE1001",
+            null,
+            null,
+            "Invalid value",
+            null,
+            "",
+            "",
+            null,
+            true,
+            null,
+            null,
+            null,
+            new Diagnostic.Evidence(3, "", List.of(), null));
+    assertEquals(
+        Map.of(
+            "start", Map.of("line", 2, "character", 4),
+            "end", Map.of("line", 3, "character", 1)),
+        FindingFix.request(root, file, diagnostic).get("range"));
+  }
+
+  @Test
   void findingsInEitherStateFolderCannotOfferEdits() {
     for (var store : List.of(".ae", ".ae-world")) {
       var diagnostic =

@@ -24,6 +24,28 @@ class StaleSolveEventsTest {
     }
   }
 
+  @Test
+  void readsACompleteRefusalFromBeforePrimaryPlaces() throws IOException {
+    var input =
+        recorded("cycle").lines().findFirst().orElseThrow()
+            + "\n"
+            + """
+            {"event":"refused","result":null,"findings":[{"code":"AE2005","cause":"duplicate",
+              "message":"Repeated name","explanation":{"standing":"error","category":"source",
+              "summary":"Repeated name","source":null,"facts":[],"details":[],"steps":[],
+              "related":[],"fixes":[],"root":null,"references":[]}}]}
+            """
+                .strip()
+                .replace("\n", "")
+            + "\n";
+    var parsed = StaleSolveEvents.parse(input, 1);
+    var refusal = assertInstanceOf(StaleSolveEvents.Refused.class, parsed, parsed::toString);
+    assertEquals("Repeated name", refusal.findings().getFirst().message());
+    assertInstanceOf(
+        StaleSolveEvents.Invalid.class,
+        StaleSolveEvents.parse(input.replace("\"root\":null", "\"root\":{}"), 1));
+  }
+
   // Plant: building the set from the `job` events' order reversed fails the order assertion.
   @Test
   void aChainIsOneReviewSetInSolveOrder() throws Exception {
