@@ -1,7 +1,6 @@
 package org.assemblyengine.studio.checkpoint;
 
 import java.io.IOException;
-import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.List;
@@ -10,6 +9,7 @@ import java.util.TreeSet;
 import org.assemblyengine.studio.artifacts.WorldFormat;
 import org.assemblyengine.studio.checkpoint.CheckpointStore.Restoration;
 import org.assemblyengine.studio.contracts.SitePath;
+import org.assemblyengine.studio.contracts.WorldFiles;
 import org.jspecify.annotations.Nullable;
 
 /// The world's root is the transaction root. Only the inspected assembly's designs, data, declared
@@ -112,11 +112,11 @@ record WorldCheckpoint(WorldFormat world) {
     var root = assembly();
     var files = new TreeSet<String>();
     if (SiteFiles.directoryExists(root, "data")) {
-      try (var walk = Files.walk(root.resolve("data"))) {
+      try (var walk = WorldFiles.walk(root.resolve("data"))) {
         for (var entry : walk.toList()) {
-          if (Files.isDirectory(entry, LinkOption.NOFOLLOW_LINKS)) continue;
+          if (WorldFiles.isDirectory(entry, LinkOption.NOFOLLOW_LINKS)) continue;
           var path = prefix(SiteFiles.relative(root, entry));
-          if (!Files.isRegularFile(entry, LinkOption.NOFOLLOW_LINKS)
+          if (!WorldFiles.isRegularFile(entry, LinkOption.NOFOLLOW_LINKS)
               || !data(path)
               || path.indexOf('\\') >= 0)
             throw new IOException("Studio can’t include " + path + " in the checkpoint.");

@@ -28,6 +28,7 @@ import org.assemblyengine.studio.cli.CheckSolve;
 import org.assemblyengine.studio.cli.Invocation;
 import org.assemblyengine.studio.contracts.NewerWorld;
 import org.assemblyengine.studio.contracts.SitePath;
+import org.assemblyengine.studio.contracts.WorldFolder;
 import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.serve.WorkspaceEdit;
 import org.jspecify.annotations.Nullable;
@@ -60,7 +61,7 @@ public final class SolverAcceptance {
     siteAlias = site.toAbsolutePath().normalize();
     try {
       disk = new StoreDisk(siteAlias, world);
-      lock = new SiteWriteLock(disk.site, world);
+      lock = new SiteWriteLock(disk.site, world).holdingFolder();
     } catch (IOException failure) {
       throw new Refusal(
           Check.INVALID_SOURCE, new SitePath.ReadFailure(StoreDisk.ROOT, true, failure));
@@ -145,19 +146,27 @@ public final class SolverAcceptance {
   }
 
   void recover(Rollback rollback) throws IOException {
-    lock.checkLayout();
-    if (disk.stat(pending) != null) withRecoveredLock(rollback, () -> {});
-    lock.checkLayout();
+    WorldFolder.advising(
+        WorldFolder.REOPEN,
+        () -> {
+          lock.checkLayout();
+          if (disk.stat(pending) != null) withRecoveredLock(rollback, () -> {});
+          lock.checkLayout();
+          return null;
+        });
   }
 
   <T extends @Nullable Object> T opening(Rollback rollback, SiteWriteLock.Action<T> action)
       throws IOException {
-    return lock.opening(() -> {
-      if (lock.reconciling()) recoverLocked(rollback);
-      else if (disk.stat(pending) != null)
-        throw new IOException("The solver acceptance lock is missing for " + pending + ".");
-      return action.run();
-    });
+    return WorldFolder.advising(
+        WorldFolder.REOPEN,
+        () ->
+            lock.opening(() -> {
+              if (lock.reconciling()) recoverLocked(rollback);
+              else if (disk.stat(pending) != null)
+                throw new IOException("The solver acceptance lock is missing for " + pending + ".");
+              return action.run();
+            }));
   }
 
   enum Check {
@@ -306,7 +315,12 @@ public final class SolverAcceptance {
 
   /// Builder-facing text for a known refusal. Technical causes belong in Details.
   public static @Nullable String refusalMessage(Throwable failure) {
-    if (!(failure instanceof Refusal refused)) return null;
+    var swapped = swappedFolder(failure);
+    if (!(failure instanceof Refusal refused)) return swapped;
+    if (swapped != null)
+      return refused.check == Check.PENDING_JOURNAL
+          ? "Studio couldn’t restore the earlier solve. " + swapped + " The pending files are kept."
+          : swapped;
     var unsupported = unsupportedMessage(failure);
     if (unsupported.isPresent()) return unsupported.get();
     if (refused.check == Check.PENDING_JOURNAL)
@@ -321,6 +335,17 @@ public final class SolverAcceptance {
     if (refused.getCause() instanceof SitePath.ReadFailure read)
       return reason + " " + read.permissions() + ", then " + again + ".";
     return reason + (refused.survey ? " Run the survey again." : " Solve again.");
+  }
+
+  /// What a folder that was moved or swapped under this failure says, or null.
+  private static @Nullable String swappedFolder(Throwable failure) {
+    for (var cause = failure; cause != null; cause = cause.getCause())
+      if (cause instanceof WorldFolder.Swapped) return cause.getMessage();
+    for (var other : failure.getSuppressed()) {
+      var message = swappedFolder(other);
+      if (message != null) return message;
+    }
+    return null;
   }
 
   private SolverOffer bind(SolverOffer.Request request) throws IOException {
@@ -453,7 +478,9 @@ public final class SolverAcceptance {
 
   List<SolverOffer> acceptAll(List<SolverOffer.Request> requests, Host host, Progress progress)
       throws IOException {
-    return locked(() -> acceptLocked(requests, host, progress));
+    return WorldFolder.advising(
+        "Put the folder back and solve again.",
+        () -> locked(() -> acceptLocked(requests, host, progress)));
   }
 
   private List<SolverOffer> acceptLocked(
@@ -470,10 +497,11 @@ public final class SolverAcceptance {
         proposal == null ? host::checkpointRolledBack : proposal::checkpointRolledBack;
     Check.PENDING_JOURNAL.checking(() -> recoverLocked(rollback));
     var work = disk.temporaryDirectory();
+    final List<SolverOffer> offers;
     try {
       var staging = new Staging(work);
       for (var request : requests) stage(staging, request, host, requests.size() > 1);
-      var offers = List.copyOf(staging.offers);
+      offers = List.copyOf(staging.offers);
       staging.stageDesigns();
       var seal = checkConditions(requests, offers, host);
       var checkpoint =
@@ -487,10 +515,17 @@ public final class SolverAcceptance {
         if (seal != null && disk.stat(pending) == null) rollback.checkpoint(checkpoint);
         throw failed;
       }
-      return offers;
-    } finally {
-      disk.removeWork(work);
+    } catch (IOException | RuntimeException | Error failed) {
+      // The refusal is what the person needs, not a cleanup that the same cause can stop.
+      try {
+        disk.removeWork(work);
+      } catch (IOException leftover) {
+        failed.addSuppressed(leftover);
+      }
+      throw failed;
     }
+    disk.removeWork(work);
+    return offers;
   }
 
   private void finishAcceptance(
@@ -651,8 +686,10 @@ public final class SolverAcceptance {
       @Nullable GuardSeal seal,
       @Nullable Proposal proposal)
       throws IOException {
+    boolean staged = false;
     try {
       disk.move(work, pending);
+      staged = true;
       progress.durable("staged");
       if (journal.entries().getFirst().table()) checkTable(journal.entries().getFirst());
       if (seal != null) seal.verify(host, List.of());
@@ -676,9 +713,10 @@ public final class SolverAcceptance {
       progress.durable("checkpointed");
       disk.write(pending.resolve("commit.tmp"), StoreDisk.hash(manifest).getBytes(UTF_8));
       if (seal != null) seal.verify(host, journal.entries());
+      WorldFolder.requireInPlace();
       disk.move(pending.resolve("commit.tmp"), pending.resolve("committed"));
     } catch (IOException | RuntimeException failure) {
-      rollbackPublication(host, proposal, journal, failure);
+      rollbackPublication(host, proposal, journal, staged, failure);
       throw failure;
     }
     progress.durable("committed");
@@ -705,14 +743,14 @@ public final class SolverAcceptance {
   }
 
   private void rollbackPublication(
-      Host host, @Nullable Proposal proposal, Journal journal, Exception failure)
+      Host host, @Nullable Proposal proposal, Journal journal, boolean staged, Exception failure)
       throws IOException {
     try {
       Check.PENDING_JOURNAL.checking(() -> {
         // A marker whose directory sync failed is not a committed acceptance.
         disk.delete(pending.resolve("committed"), false);
         recoverLocked(
-            proposal == null ? host::checkpointRolledBack : proposal::checkpointRolledBack);
+            proposal == null ? host::checkpointRolledBack : proposal::checkpointRolledBack, staged);
       });
     } catch (Refusal restoring) {
       var changed = stillChanged(journal);
@@ -1409,8 +1447,25 @@ public final class SolverAcceptance {
   }
 
   private void recoverLocked(Rollback rollback) throws IOException {
+    recoverLocked(rollback, false);
+  }
+
+  private void recoverLocked(Rollback rollback, boolean staged) throws IOException {
+    WorldFolder.advising(
+        WorldFolder.REOPEN,
+        () -> {
+          recoverJournal(rollback, staged);
+          return null;
+        });
+  }
+
+  private void recoverJournal(Rollback rollback, boolean staged) throws IOException {
     try {
-      if (disk.stat(pending) == null) return;
+      if (disk.stat(pending) == null) {
+        // A journal that was staged and is gone went with a folder that was swapped.
+        if (staged) WorldFolder.requireInPlace();
+        return;
+      }
       var bytes = disk.read(pending.resolve("manifest"), MAX_MANIFEST);
       if (world != null) checkAssembly(bytes, world);
       var j = Journal.parse(bytes, world);
@@ -1424,8 +1479,9 @@ public final class SolverAcceptance {
         restore(j);
         rollback.checkpoint(j.checkpoint());
       }
+      WorldFolder.requireInPlace();
       retire();
-    } catch (Told | NewerWorld.Refused said) {
+    } catch (Told | NewerWorld.Refused | WorldFolder.Swapped said) {
       throw said;
     } catch (IOException | RuntimeException invalid) {
       throw new IOException(

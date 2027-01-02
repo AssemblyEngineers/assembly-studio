@@ -6,14 +6,17 @@ import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.FileSystemException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Objects;
 import org.assemblyengine.studio.artifacts.SiteWriteLock;
 import org.assemblyengine.studio.contracts.DurableFiles;
+import org.assemblyengine.studio.contracts.WorldFiles;
 import org.jspecify.annotations.Nullable;
 
 /// Copies of the kits a review gave up holding, in a folder of the site that holds no design and no
@@ -47,7 +50,7 @@ public record SavedKits(String folder, List<String> kits, List<String> unread) {
   ///
   /// @throws IOException if a copy cannot be written, naming it and why; what was made is removed
   static Press write(Path site, String name, List<Copy> copies) throws IOException {
-    var layout = new SiteWriteLock(site, null);
+    var layout = new SiteWriteLock(site, null).holdingFolder();
     return layout.restoring(() -> write(site, name, copies, layout));
   }
 
@@ -127,7 +130,7 @@ public record SavedKits(String folder, List<String> kits, List<String> unread) {
     void discard(Throwable failure) {
       for (var path : made.reversed()) {
         try {
-          Files.deleteIfExists(path);
+          WorldFiles.deleteIfExists(path);
         } catch (DirectoryNotEmptyException used) {
           // Not this run's to empty.
         } catch (IOException leftover) {
@@ -145,7 +148,7 @@ public record SavedKits(String folder, List<String> kits, List<String> unread) {
       var folder = top.resolve(name);
       for (int i = 2; ; i++) {
         try {
-          made.add(Files.createDirectory(folder));
+          made.add(WorldFiles.createDirectory(folder));
           return folder;
         } catch (FileAlreadyExistsException used) {
           folder = top.resolve(name + "-" + i);
@@ -155,26 +158,38 @@ public record SavedKits(String folder, List<String> kits, List<String> unread) {
 
     /// Whether something stands at `path` that cannot hold a new folder.
     private static boolean taken(Path path) {
-      if (!Files.exists(path, LinkOption.NOFOLLOW_LINKS)) return false;
-      return !Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS)
-          || !Files.isWritable(path)
-          || !Files.isExecutable(path);
+      if (!WorldFiles.exists(path, LinkOption.NOFOLLOW_LINKS)) return false;
+      return !WorldFiles.isDirectory(path, LinkOption.NOFOLLOW_LINKS)
+          || !WorldFiles.isWritable(path)
+          || !WorldFiles.isExecutable(path);
     }
 
     /// Creates `folder` and each folder above it that is missing.
     private void folders(Path folder) throws IOException {
-      if (Files.isDirectory(folder, LinkOption.NOFOLLOW_LINKS)) return;
+      if (WorldFiles.isDirectory(folder, LinkOption.NOFOLLOW_LINKS)) return;
       folders(Objects.requireNonNull(folder.getParent()));
-      made.add(Files.createDirectory(folder));
+      made.add(WorldFiles.createDirectory(folder));
+    }
+
+    /// A folder that is held open reaches places no path can, so a copy that nobody could open by
+    /// its path is refused here. The look is by path and nothing is done with what it finds.
+    private static void requireNameable(Path target) throws IOException {
+      try {
+        Files.readAttributes(target, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+      } catch (NoSuchFileException free) {
+        // The disk takes the name.
+      }
     }
 
     private void copy(Copy copy, Path target) throws IOException {
+      requireNameable(target);
       var parent = Objects.requireNonNull(target.getParent());
       folders(parent);
-      var temporary = Files.createTempFile(parent, FileWrites.TEMPORARY_PREFIX, ".tmp");
+      var temporary = WorldFiles.createTempFile(parent, FileWrites.TEMPORARY_PREFIX, ".tmp");
       try {
-        Files.copy(copy.from().stored(copy.path()), temporary, StandardCopyOption.REPLACE_EXISTING);
-        try (var in = Files.newInputStream(temporary)) {
+        WorldFiles.copy(
+            copy.from().stored(copy.path()), temporary, StandardCopyOption.REPLACE_EXISTING);
+        try (var in = WorldFiles.newInputStream(temporary)) {
           if (!SiteFiles.digest(in).equals(copy.from().digests().get(copy.path())))
             throw new IOException("The checkpoint copy has changed.");
         }
@@ -183,10 +198,10 @@ public record SavedKits(String folder, List<String> kits, List<String> unread) {
           DurableFiles.create(temporary, target);
         } finally {
           // The rename happened if the temporary is gone, even when something after it failed.
-          if (Files.notExists(temporary)) made.add(target);
+          if (WorldFiles.notExists(temporary)) made.add(target);
         }
       } finally {
-        Files.deleteIfExists(temporary);
+        WorldFiles.deleteIfExists(temporary);
       }
       // The folders were just made, so their own names have to reach the disk too.
       for (var above = parent;

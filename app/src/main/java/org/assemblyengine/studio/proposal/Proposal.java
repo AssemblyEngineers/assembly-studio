@@ -5,7 +5,6 @@ import java.nio.ByteBuffer;
 import java.nio.charset.CharacterCodingException;
 import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.security.MessageDigest;
@@ -45,6 +44,7 @@ import org.assemblyengine.studio.checkpoint.RestoreConflict;
 import org.assemblyengine.studio.checkpoint.SavedKits;
 import org.assemblyengine.studio.checkpoint.SiteFiles;
 import org.assemblyengine.studio.contracts.SitePath;
+import org.assemblyengine.studio.contracts.WorldFiles;
 import org.assemblyengine.studio.proposal.ProposalState.Decision;
 import org.assemblyengine.studio.proposal.ProposalState.Prior;
 import org.assemblyengine.studio.proposal.Review.FileDiff;
@@ -220,7 +220,7 @@ public final class Proposal {
 
   private Proposal reconcileOpen() throws IOException {
     if (hasGuardedCheckpoint()) {
-      if (Files.notExists(site.resolve(SolverAcceptance.LOCK)))
+      if (WorldFiles.notExists(site.resolve(SolverAcceptance.LOCK)))
         throw new IOException("The solver acceptance lock is missing. Keep the pending files.");
       if (store.previous().isPresent()) keepGuardedCheckpoint();
       else discardGuardedCheckpoint();
@@ -303,7 +303,7 @@ public final class Proposal {
   }
 
   private boolean hasGuardedCheckpoint() {
-    return store.isTentative() && Files.isRegularFile(priorSolveState());
+    return store.isTentative() && WorldFiles.isRegularFile(priorSolveState());
   }
 
   /// A guard can still fail after the checkpoint is taken. Keep both the previous checkpoint pair
@@ -326,7 +326,7 @@ public final class Proposal {
     if (!hasGuardedCheckpoint()) return;
     var marker = priorSolveState();
     store.keepTentative();
-    Files.deleteIfExists(marker);
+    WorldFiles.deleteIfExists(marker);
   }
 
   private void discardGuardedCheckpoint() throws IOException {
@@ -334,7 +334,7 @@ public final class Proposal {
     var previous = ProposalState.read(marker, world);
     previous.write(state);
     store.discardTentative();
-    Files.deleteIfExists(marker);
+    WorldFiles.deleteIfExists(marker);
     decisions.clear();
     resumeState(previous);
     publishView();
@@ -462,7 +462,7 @@ public final class Proposal {
         staleReview.set(true);
         if (store.isTentative()) store.discardTentative();
       } else store.keepTentative();
-      if (Files.isRegularFile(state)) writeState(decisions);
+      if (WorldFiles.isRegularFile(state)) writeState(decisions);
       return;
     }
     loadReviewState();
@@ -484,7 +484,7 @@ public final class Proposal {
 
   private Optional<ProposalState> recordedReview() {
     try {
-      return Files.isRegularFile(state)
+      return WorldFiles.isRegularFile(state)
           ? Optional.of(ProposalState.read(state, world))
           : Optional.empty();
     } catch (IOException unreadable) {
@@ -493,7 +493,7 @@ public final class Proposal {
   }
 
   private void loadReviewState() throws IOException {
-    if (!Files.isRegularFile(state)) {
+    if (!WorldFiles.isRegularFile(state)) {
       if (store.isTentative()) store.discardTentative();
       return;
     }
@@ -1033,7 +1033,7 @@ public final class Proposal {
     boolean lost = false;
     if (change.kind() != FileChange.Kind.ADDED) {
       try {
-        before = decode(Files.readAllBytes(checkpoint.stored(path)));
+        before = decode(WorldFiles.readAllBytes(checkpoint.stored(path)));
       } catch (NoSuchFileException gone) {
         // The other files still have to be shown, or nothing in the window can end the review.
         lost = true;
@@ -1041,7 +1041,7 @@ public final class Proposal {
       text = before != null;
     }
     if (change.kind() != FileChange.Kind.DELETED) {
-      var bytes = Files.readAllBytes(from.resolve(path));
+      var bytes = WorldFiles.readAllBytes(from.resolve(path));
       digest = digest(bytes);
       after = decode(bytes);
       text &= after != null;
@@ -1288,9 +1288,9 @@ public final class Proposal {
   static String savedDigest(Path root, String path) throws IOException {
     var file = root.resolve(path);
     // A folder there, or a file in place of one of its folders, is no version of the file either.
-    return !Files.isRegularFile(file) || !SiteFiles.spelled(root, path)
+    return !WorldFiles.isRegularFile(file) || !SiteFiles.spelled(root, path)
         ? "deleted"
-        : digest(Files.readAllBytes(file));
+        : digest(WorldFiles.readAllBytes(file));
   }
 
   private void rememberFileDecisions(List<Review.FileDiff> expected, boolean keep, long saved)

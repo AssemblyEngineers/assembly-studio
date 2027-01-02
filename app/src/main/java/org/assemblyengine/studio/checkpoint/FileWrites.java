@@ -1,12 +1,13 @@
 package org.assemblyengine.studio.checkpoint;
 
 import java.io.IOException;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.Collection;
+import java.util.Objects;
 import org.assemblyengine.studio.contracts.DurableFiles;
 import org.assemblyengine.studio.contracts.SitePath;
+import org.assemblyengine.studio.contracts.WorldFiles;
 
 /// How a restore changes the files of a site, one file at a time. Tests can interrupt a restore or
 /// simulate a save by another editor between files.
@@ -27,17 +28,18 @@ public interface FileWrites {
         @Override
         public void put(SitePath.Observation source, Path target, MutationCheck check)
             throws IOException {
-          var folder = target.getParent();
-          Files.createDirectories(folder);
-          var temporary = Files.createTempFile(folder, TEMPORARY_PREFIX, ".tmp");
+          var folder = Objects.requireNonNull(target.getParent());
+          WorldFiles.createDirectories(folder);
+          var temporary = WorldFiles.createTempFile(folder, TEMPORARY_PREFIX, ".tmp");
           try {
-            source.read(input -> Files.copy(input, temporary, StandardCopyOption.REPLACE_EXISTING));
+            source.read(
+                input -> WorldFiles.copy(input, temporary, StandardCopyOption.REPLACE_EXISTING));
             DurableFiles.force(temporary);
             check.verify();
             DurableFiles.rename(temporary, target);
           } catch (IOException | RuntimeException | Error failed) {
             try {
-              Files.deleteIfExists(temporary);
+              WorldFiles.deleteIfExists(temporary);
             } catch (IOException leftover) {
               failed.addSuppressed(leftover);
             }
@@ -47,7 +49,7 @@ public interface FileWrites {
 
         @Override
         public void delete(Path target) throws IOException {
-          Files.deleteIfExists(target);
+          WorldFiles.deleteIfExists(target);
         }
       };
 
@@ -82,7 +84,7 @@ public interface FileWrites {
   ///
   /// @throws IOException if it cannot be renamed
   default void rename(Path from, Path to) throws IOException {
-    Files.move(from, to, StandardCopyOption.ATOMIC_MOVE);
+    WorldFiles.move(from, to, StandardCopyOption.ATOMIC_MOVE);
   }
 
   /// Removes `target`; a file that is already gone is not an error, since a restore that is

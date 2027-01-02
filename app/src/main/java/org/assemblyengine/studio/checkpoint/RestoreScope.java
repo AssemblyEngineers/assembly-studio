@@ -2,7 +2,6 @@ package org.assemblyengine.studio.checkpoint;
 
 import java.io.IOException;
 import java.nio.file.AccessDeniedException;
-import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
@@ -19,6 +18,7 @@ import java.util.TreeSet;
 import java.util.function.Predicate;
 import org.assemblyengine.studio.checkpoint.CheckpointStore.Restoration;
 import org.assemblyengine.studio.contracts.SitePath;
+import org.assemblyengine.studio.contracts.WorldFiles;
 import org.jspecify.annotations.Nullable;
 
 /// What a restore from a checkpoint would do to the site as it is now, and whether it may. It only
@@ -183,16 +183,16 @@ final class RestoreScope {
       at = at.resolve(names[i]);
       BasicFileAttributes entry;
       try {
-        entry = Files.readAttributes(at, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+        entry = WorldFiles.readAttributes(at, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
       } catch (NoSuchFileException gone) {
         return true;
       } catch (AccessDeniedException denied) {
         return false;
       }
       boolean last = i == names.length - 1;
-      if (last) return entry.isDirectory() && emptied(at.toRealPath(), entries(removed));
+      if (last) return entry.isDirectory() && emptied(WorldFiles.toRealPath(at), entries(removed));
       if (!entry.isDirectory())
-        return entry.isRegularFile() && entries(removed).contains(at.toRealPath());
+        return entry.isRegularFile() && entries(removed).contains(WorldFiles.toRealPath(at));
     }
     return false;
   }
@@ -204,7 +204,7 @@ final class RestoreScope {
     var found = new HashSet<Path>();
     for (var path : paths) {
       try {
-        found.add(site.resolve(path).toRealPath());
+        found.add(WorldFiles.toRealPath(site.resolve(path)));
       } catch (IOException gone) {
         // Nothing stands there to remove.
       }
@@ -215,10 +215,10 @@ final class RestoreScope {
   /// Whether nothing stays in `folder` once `removed` are deleted: every file in it, at any depth,
   /// is among them.
   private static boolean emptied(Path folder, Set<Path> removed) throws IOException {
-    try (var children = Files.newDirectoryStream(folder)) {
+    try (var children = WorldFiles.newDirectoryStream(folder)) {
       for (var child : children) {
         boolean goes =
-            Files.isDirectory(child, LinkOption.NOFOLLOW_LINKS)
+            WorldFiles.isDirectory(child, LinkOption.NOFOLLOW_LINKS)
                 ? emptied(child, removed)
                 : removed.contains(child);
         if (!goes) return false;
@@ -356,7 +356,7 @@ final class RestoreScope {
         || from.solveDirectories().get().contains(dir))
       throw new IOException("Cannot remove this checkpoint folder: " + dir);
     if (!SiteFiles.directoryExists(site, dir)) return;
-    try (var children = Files.newDirectoryStream(site.resolve(dir))) {
+    try (var children = WorldFiles.newDirectoryStream(site.resolve(dir))) {
       for (var child : children)
         if (!removed.contains(site.relativize(child).toString()))
           throw new IOException(

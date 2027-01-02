@@ -5,7 +5,6 @@ import static org.assemblyengine.studio.checkpoint.StoreFiles.replace;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.security.MessageDigest;
@@ -34,6 +33,8 @@ import org.assemblyengine.studio.artifacts.SiteWriteLock;
 import org.assemblyengine.studio.artifacts.WorldFormat;
 import org.assemblyengine.studio.contracts.DurableFiles;
 import org.assemblyengine.studio.contracts.SitePath;
+import org.assemblyengine.studio.contracts.WorldFiles;
+import org.assemblyengine.studio.contracts.WorldFolder;
 import org.jspecify.annotations.Nullable;
 
 /// The checkpoints of one site: Studio's copy of the design from before a turn, the one before that
@@ -211,7 +212,7 @@ public final class CheckpointStore {
       Path site, Path folder, FileWrites writes, @Nullable WorldCheckpoint world) {
     this.site = site;
     this.world = world;
-    this.layout = new SiteWriteLock(site, world == null ? null : world.world());
+    this.layout = new SiteWriteLock(site, world == null ? null : world.world()).holdingFolder();
     this.folder = folder;
     this.checkpoints = folder.resolve("checkpoints");
     this.siteRestore = new SiteRestore(site, folder, writes, world);
@@ -759,9 +760,9 @@ public final class CheckpointStore {
   /// skipped, as it would be by a restore.
   public synchronized List<Saved> savedCheckpoints() throws IOException {
     var root = folder.resolve("saved-checkpoints");
-    if (!Files.isDirectory(root)) return List.of();
+    if (!WorldFiles.isDirectory(root)) return List.of();
     var found = new ArrayList<Saved>();
-    try (var entries = Files.newDirectoryStream(root)) {
+    try (var entries = WorldFiles.newDirectoryStream(root)) {
       for (var entry : entries) {
         long id;
         try {
@@ -927,8 +928,8 @@ public final class CheckpointStore {
       // The restore replaces the site's files with forced bytes, so the only copy of what they
       // held must be named on disk before the restore is recorded. Its contents already are.
       var saved = Objects.requireNonNull(destination.getParent());
-      if (!Files.isDirectory(saved, LinkOption.NOFOLLOW_LINKS)) {
-        Files.createDirectories(saved);
+      if (!WorldFiles.isDirectory(saved, LinkOption.NOFOLLOW_LINKS)) {
+        WorldFiles.createDirectories(saved);
         DurableFiles.forceFolder(Objects.requireNonNull(saved.getParent()));
       }
       DurableFiles.publishFolder(copy.directory(), destination);
@@ -1565,7 +1566,7 @@ public final class CheckpointStore {
         var other = kit.toLowerCase(Locale.ROOT) + "/";
         if ((wanted.startsWith(other) || other.startsWith(wanted))
             && !wanted.equals(other)
-            && Files.exists(site.resolve(kit), LinkOption.NOFOLLOW_LINKS))
+            && WorldFiles.exists(site.resolve(kit), LinkOption.NOFOLLOW_LINKS))
           throw new IOException(kit + " is in the way of " + path + ". No files changed.");
       }
     }
@@ -1710,13 +1711,13 @@ public final class CheckpointStore {
     var blocked = SiteFiles.blocked(site, path);
     if (blocked != null) return blocked;
     var file = site.resolve(path);
-    if (!Files.isRegularFile(file)) return whyMissing(path);
+    if (!WorldFiles.isRegularFile(file)) return whyMissing(path);
     boolean spelled = SiteFiles.spelled(site, path);
     if (spelled && !asHeld) return null;
     // Studio and the Engine read `data` under no other name, whatever stands there.
     var misspelled = spelled ? null : wrongFolderName(path);
     if (misspelled != null) return misspelled;
-    try (var in = Files.newInputStream(file)) {
+    try (var in = WorldFiles.newInputStream(file)) {
       if (SiteFiles.digest(in).equals(held.digests().get(path))) return null;
     }
     return spelled ? LeftAlone.REPLACED : LeftAlone.RESPELLED;
@@ -1743,9 +1744,9 @@ public final class CheckpointStore {
   private boolean lockedFolder(String path) {
     // The walk stops at the site folder, which is above every path asked about.
     var above = Objects.requireNonNull(site.resolve(path).getParent());
-    while (!above.equals(site) && !Files.exists(above, LinkOption.NOFOLLOW_LINKS))
+    while (!above.equals(site) && !WorldFiles.exists(above, LinkOption.NOFOLLOW_LINKS))
       above = Objects.requireNonNull(above.getParent());
-    return Files.isDirectory(above) && !Files.isWritable(above);
+    return WorldFiles.isDirectory(above) && !WorldFiles.isWritable(above);
   }
 
   /// Writes back the kits the current checkpoint holds where nothing stands at their paths. It
@@ -1859,6 +1860,15 @@ public final class CheckpointStore {
   }
 
   private void load() throws IOException {
+    WorldFolder.advising(
+        WorldFolder.REOPEN,
+        () -> {
+          loadState();
+          return null;
+        });
+  }
+
+  private void loadState() throws IOException {
     layout.checkLayout();
     if (layout.reconciling()) {
       reconcile();
@@ -1888,7 +1898,7 @@ public final class CheckpointStore {
   private void readState() throws IOException {
     state = StoreState.EMPTY;
     var stateFile = folder.resolve(STATE);
-    if (Files.isRegularFile(stateFile)) {
+    if (WorldFiles.isRegularFile(stateFile)) {
       try {
         var ids = StoreState.parse(stateFile);
         var current = readNamed(ids.current());
@@ -1915,10 +1925,10 @@ public final class CheckpointStore {
 
   private void reconcile() throws IOException {
     readState();
-    if (!Files.isDirectory(folder)) return;
-    try (Stream<Path> children = Files.list(folder)) {
+    if (!WorldFiles.isDirectory(folder)) return;
+    try (Stream<Path> children = WorldFiles.list(folder)) {
       for (var child : children.toList())
-        if (child.getFileName().toString().endsWith(".tmp")) Files.deleteIfExists(child);
+        if (child.getFileName().toString().endsWith(".tmp")) WorldFiles.deleteIfExists(child);
     }
     try {
       interruptedRestore = null;
@@ -1942,11 +1952,14 @@ public final class CheckpointStore {
   public synchronized boolean retryPendingRestore() throws IOException {
     if (!waitingForRestore) return true;
     try {
-      layout.restoring(() -> {
-        reconcile();
-        waitingForRestore = false;
-        return null;
-      });
+      WorldFolder.advising(
+          WorldFolder.REOPEN,
+          () ->
+              layout.restoring(() -> {
+                reconcile();
+                waitingForRestore = false;
+                return null;
+              }));
     } catch (SiteWriteLock.Busy busy) {
       return false;
     }
@@ -1963,6 +1976,11 @@ public final class CheckpointStore {
   public synchronized <T extends @Nullable Object> T finishOpening(SiteWriteLock.Action<T> action)
       throws IOException {
     if (layout.reconciling()) return action.run();
+    return WorldFolder.advising(WorldFolder.REOPEN, () -> finishOpeningLocked(action));
+  }
+
+  private <T extends @Nullable Object> T finishOpeningLocked(SiteWriteLock.Action<T> action)
+      throws IOException {
     return layout.opening(() -> {
       if (layout.reconciling()) {
         var opened = state;
@@ -1970,7 +1988,7 @@ public final class CheckpointStore {
         var pending = world == null ? SiteWriteLock.PENDING : SiteWriteLock.WORLD_PENDING;
         if (!state.equals(opened)
             || !restoreRecord.unchanged(openingReport)
-            || !Files.notExists(site.resolve(pending), LinkOption.NOFOLLOW_LINKS))
+            || !WorldFiles.notExists(site.resolve(pending), LinkOption.NOFOLLOW_LINKS))
           throw new IOException("The checkpoint changed while opening. Reopen the site.");
       } else layout.checkOpening();
       return action.run();
@@ -2182,6 +2200,8 @@ public final class CheckpointStore {
       checkUnchangedTable(from, journal.plan());
     }
     try {
+      // Before the history is published too, since a published restore is retired unseen.
+      WorldFolder.requireInPlace();
       if (previousAfter != null) commit(from, before, held);
       attempt.retire(attempt.recorded);
     } catch (IOException failure) {

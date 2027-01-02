@@ -3,7 +3,6 @@ package org.assemblyengine.studio.proposal;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.FileVisitResult;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.SimpleFileVisitor;
 import java.nio.file.attribute.BasicFileAttributes;
@@ -14,6 +13,7 @@ import java.util.TreeMap;
 import java.util.TreeSet;
 import org.assemblyengine.studio.artifacts.WorldFormat;
 import org.assemblyengine.studio.contracts.SitePath;
+import org.assemblyengine.studio.contracts.WorldFiles;
 import org.jspecify.annotations.Nullable;
 
 /// Studio's site lock serializes acceptances. A second editor can still change a design on disk.
@@ -50,7 +50,7 @@ record ReviewedDesigns(
   static ReviewedDesigns capture(StoreDisk disk, @Nullable WorldFormat world) throws IOException {
     if (world != null) world.checkCurrent();
     var files = new TreeMap<Path, String>();
-    Files.walkFileTree(
+    WorldFiles.walkFileTree(
         disk.site,
         new SimpleFileVisitor<>() {
           @Override

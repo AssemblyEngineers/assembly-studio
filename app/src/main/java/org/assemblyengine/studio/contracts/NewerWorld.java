@@ -2,7 +2,6 @@ package org.assemblyengine.studio.contracts;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
-import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.List;
@@ -34,7 +33,7 @@ public final class NewerWorld {
   public static Optional<Path> inspectionRoot(Path selected) {
     Path folder = selected.toAbsolutePath().normalize();
     if (worldStoreOrConversion(folder)) return Optional.of(folder);
-    if (!Files.notExists(folder.resolve(SiteFile.NAME), LinkOption.NOFOLLOW_LINKS))
+    if (!WorldFiles.notExists(folder.resolve(SiteFile.NAME), LinkOption.NOFOLLOW_LINKS))
       return Optional.empty();
     Path parent = folder.getParent();
     boolean assembly = header(folder.resolve("assembly.ae"));
@@ -46,7 +45,7 @@ public final class NewerWorld {
 
   private static boolean rootCandidate(Path folder) {
     return worldStoreOrConversion(folder)
-        || Files.notExists(folder.resolve(SiteFile.NAME), LinkOption.NOFOLLOW_LINKS)
+        || WorldFiles.notExists(folder.resolve(SiteFile.NAME), LinkOption.NOFOLLOW_LINKS)
             && header(folder.resolve("world.ae"));
   }
 
@@ -57,7 +56,7 @@ public final class NewerWorld {
     } catch (IOException interrupted) {
       return true;
     }
-    return !Files.notExists(folder.resolve(".ae-world"), LinkOption.NOFOLLOW_LINKS);
+    return !WorldFiles.notExists(folder.resolve(".ae-world"), LinkOption.NOFOLLOW_LINKS);
   }
 
   /// Staging and cleanup can outlast the marker. Refuse even an unreadable operation path.
@@ -70,14 +69,14 @@ public final class NewerWorld {
             root.resolve(".ae-conversion"),
             root.resolveSibling(sibling),
             root.resolveSibling(sibling + ".complete"))) {
-      if (!Files.notExists(path, LinkOption.NOFOLLOW_LINKS))
+      if (!WorldFiles.notExists(path, LinkOption.NOFOLLOW_LINKS))
         throw new IOException("World conversion or undo may be in progress: " + path);
     }
   }
 
   private static boolean header(Path path) {
-    return !Files.notExists(path, LinkOption.NOFOLLOW_LINKS)
-        && !Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS);
+    return !WorldFiles.notExists(path, LinkOption.NOFOLLOW_LINKS)
+        && !WorldFiles.isDirectory(path, LinkOption.NOFOLLOW_LINKS);
   }
 
   /// Legacy callers must refuse even a supported world. Their paths are relative to a site.
@@ -96,7 +95,7 @@ public final class NewerWorld {
     for (var folder = absolute.getParent(); folder != null; folder = folder.getParent()) {
       // A site can explain a design filename, but cannot clear a nested store or conversion.
       if (worldStoreOrConversion(folder)) return true;
-      if (Files.exists(folder.resolve(SiteFile.NAME), LinkOption.NOFOLLOW_LINKS)) return false;
+      if (WorldFiles.exists(folder.resolve(SiteFile.NAME), LinkOption.NOFOLLOW_LINKS)) return false;
       found = found || header(folder.resolve("world.ae")) || header(folder.resolve("assembly.ae"));
     }
     return found;

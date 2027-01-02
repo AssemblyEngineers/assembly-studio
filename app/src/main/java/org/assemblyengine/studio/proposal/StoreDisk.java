@@ -9,13 +9,12 @@ import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.channels.Channels;
 import java.nio.channels.FileChannel;
-import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.OpenOption;
 import java.nio.file.Path;
 import java.nio.file.SecureDirectoryStream;
 import java.nio.file.attribute.BasicFileAttributes;
-import java.nio.file.attribute.PosixFileAttributeView;
+import java.nio.file.attribute.PosixFileAttributes;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.HashSet;
@@ -24,7 +23,9 @@ import java.util.List;
 import java.util.Objects;
 import org.assemblyengine.studio.artifacts.SiteWriteLock;
 import org.assemblyengine.studio.artifacts.WorldFormat;
+import org.assemblyengine.studio.contracts.DurableFiles;
 import org.assemblyengine.studio.contracts.SitePath;
+import org.assemblyengine.studio.contracts.WorldFiles;
 import org.assemblyengine.studio.contracts.WorldFolder;
 import org.jspecify.annotations.Nullable;
 
@@ -138,7 +139,7 @@ final class StoreDisk {
         buffer.clear();
       }
       observed.verify();
-      if (out != null) out.force(true);
+      if (out != null) DurableFiles.forceOpen(out);
     }
     return new Copy(size, fingerprint(digest.digest()));
   }
@@ -147,7 +148,7 @@ final class StoreDisk {
     try (var ch = channel(path, CREATE_NEW, WRITE)) {
       var buf = ByteBuffer.wrap(bytes);
       while (buf.hasRemaining()) ch.write(buf);
-      ch.force(true);
+      DurableFiles.forceOpen(ch);
     }
   }
 
@@ -155,10 +156,10 @@ final class StoreDisk {
   /// does not widen or narrow who may read it.
   void keepPermissions(Path of, Path copy) throws IOException {
     layout.checkLayout();
-    var view = Files.getFileAttributeView(site.resolve(of), PosixFileAttributeView.class);
-    if (view == null) return;
-    var permissions = view.readAttributes().permissions();
-    Files.setPosixFilePermissions(site.resolve(copy), permissions);
+    var source = site.resolve(of);
+    if (!source.getFileSystem().supportedFileAttributeViews().contains("posix")) return;
+    var permissions = WorldFiles.readAttributes(source, PosixFileAttributes.class).permissions();
+    WorldFiles.setPosixFilePermissions(site.resolve(copy), permissions);
   }
 
   void sync(@Nullable Path dir) throws IOException {
@@ -167,31 +168,22 @@ final class StoreDisk {
 
   Path temporaryDirectory() throws IOException {
     layout.checkLayout();
-    return Files.createTempDirectory(site, ".solver-accept-").getFileName();
+    return WorldFolder.createTemporaryFolder(site, ".solver-accept-");
   }
 
   /// The nearest folder above `file` that is there, when this account can't write to it, or null.
   @Nullable Path unwritableFolder(Path file) {
     var folder = file.getParent();
-    while (folder != null && !Files.exists(site.resolve(folder), NOFOLLOW_LINKS))
+    while (folder != null && !WorldFiles.exists(site.resolve(folder), NOFOLLOW_LINKS))
       folder = folder.getParent();
-    if (folder == null) return Files.isWritable(site) ? null : ROOT;
-    return Files.isWritable(site.resolve(folder)) ? null : folder;
+    if (folder == null) return WorldFiles.isWritable(site) ? null : ROOT;
+    return WorldFiles.isWritable(site.resolve(folder)) ? null : folder;
   }
 
   void mkdir(Path path) throws IOException {
-    // SecureDirectoryStream has no mkdirat. Create the folder inside a private directory at the
-    // trusted root, where it gets the mode any new folder gets, and install it using the
-    // already-open destination directory descriptor.
-    var temp = temporaryDirectory();
-    var made = temp.resolve("folder");
-    try {
-      Files.createDirectory(site.resolve(made));
-      move(made, path);
-    } finally {
-      delete(made, true);
-      delete(temp, true);
-    }
+    layout.checkLayout();
+    SitePath.requireWritable(site, path);
+    WorldFolder.createFolder(site, path, ".solver-accept-");
   }
 
   void move(Path old, Path dest) throws IOException {

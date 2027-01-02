@@ -1,7 +1,6 @@
 package org.assemblyengine.studio.checkpoint;
 
 import java.io.IOException;
-import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.time.Instant;
@@ -20,6 +19,7 @@ import java.util.stream.Stream;
 import org.assemblyengine.studio.checkpoint.CheckpointStore.StaleReview;
 import org.assemblyengine.studio.contracts.DurableFiles;
 import org.assemblyengine.studio.contracts.NewerWorld;
+import org.assemblyengine.studio.contracts.WorldFiles;
 import org.assemblyengine.studio.serve.DesignCellsFile;
 import org.jspecify.annotations.Nullable;
 
@@ -115,7 +115,7 @@ final class SiteSnapshot {
     StoreFiles.deleteTree(directory);
     try {
       var files = directory.resolve("files");
-      Files.createDirectories(files);
+      WorldFiles.createDirectories(files);
       var design = world == null ? SiteFiles.designFiles(site) : world.designs();
       var stored = SiteFiles.storeFiles(site, storeDirectories);
       var digests = new LinkedHashMap<String, String>();
@@ -125,8 +125,8 @@ final class SiteSnapshot {
       paths.addAll(stored);
       for (var path : paths) {
         var copy = SiteFiles.inside(files, path);
-        Files.createDirectories(copy.getParent());
-        SiteFiles.required(site, Path.of(path)).read(input -> Files.copy(input, copy));
+        WorldFiles.createDirectories(Objects.requireNonNull(copy.getParent()));
+        SiteFiles.required(site, Path.of(path)).read(input -> WorldFiles.copy(input, copy));
         digests.put(path, SiteFiles.digest(files, Path.of(path)));
       }
       if (reviewed.isPresent()) checkReviewedDigests(reviewed.get(), digests);
@@ -134,7 +134,7 @@ final class SiteSnapshot {
       if (designCells.isPresent()) {
         // Reading it checks the path and the schema before anything is kept.
         DesignCellsFile.read(site, designCells.get());
-        Files.copy(site.resolve(designCells.get()), directory.resolve(Checkpoint.CELLS));
+        WorldFiles.copy(site.resolve(designCells.get()), directory.resolve(Checkpoint.CELLS));
       }
       var taken =
           new Checkpoint(
@@ -199,12 +199,12 @@ final class SiteSnapshot {
   /// forced after the names in it.
   private static void forceTree(Path directory) throws IOException {
     List<Path> all;
-    try (Stream<Path> walk = Files.walk(directory)) {
+    try (Stream<Path> walk = WorldFiles.walk(directory)) {
       all = walk.sorted(Comparator.reverseOrder()).toList();
     }
     for (var path : all)
-      if (Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) DurableFiles.force(path);
+      if (WorldFiles.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) DurableFiles.force(path);
     for (var path : all)
-      if (Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS)) DurableFiles.forceFolder(path);
+      if (WorldFiles.isDirectory(path, LinkOption.NOFOLLOW_LINKS)) DurableFiles.forceFolder(path);
   }
 }

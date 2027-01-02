@@ -1,7 +1,6 @@
 package org.assemblyengine.studio.artifacts;
 
 import java.io.IOException;
-import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.HashMap;
@@ -11,6 +10,8 @@ import java.util.Optional;
 import java.util.Set;
 import org.assemblyengine.studio.contracts.NewerWorld;
 import org.assemblyengine.studio.contracts.SitePath;
+import org.assemblyengine.studio.contracts.WorldFiles;
+import org.assemblyengine.studio.contracts.WorldFolder;
 import org.jspecify.annotations.Nullable;
 
 /// The record boundary for a world already identified by the Engine's inspection. An artifact
@@ -116,10 +117,15 @@ public final class WorldFormat {
 
   private static String declaration(Path root) throws IOException {
     Path file = root.resolve(FORMAT);
-    for (Path part = file; part != null; part = part.getParent())
-      if (Files.isSymbolicLink(part)) throw new IOException("Linked world path: " + part);
+    for (Path part = file; part != null; part = part.getParent()) {
+      if (WorldFiles.isSymbolicLink(part)) {
+        if (part.startsWith(root) && WorldFolder.holding(root))
+          throw WorldFolder.swapped(root.relativize(part));
+        throw new IOException("Linked world path: " + part);
+      }
+    }
     NewerWorld.checkConversion(root);
-    if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS))
+    if (!WorldFiles.isRegularFile(file, LinkOption.NOFOLLOW_LINKS))
       throw new IOException("Missing world declaration: " + file);
     String text = ArtifactJson.read(file);
     NewerWorld.checkConversion(root);
@@ -137,7 +143,7 @@ public final class WorldFormat {
     var observed = SitePath.observe(root, file);
     SitePath.requireWritable(base, local);
     for (var name : List.of("site.ae", "ae.lock", ".ae"))
-      if (!Files.notExists(base.resolve(name), LinkOption.NOFOLLOW_LINKS))
+      if (!WorldFiles.notExists(base.resolve(name), LinkOption.NOFOLLOW_LINKS))
         throw new IOException("Conflicting site path: " + folder.resolve(name));
     for (var parent = file.getParent(); parent != null; parent = parent.getParent())
       SitePath.checkAssemblyDirectory(root.resolve(parent), parent);

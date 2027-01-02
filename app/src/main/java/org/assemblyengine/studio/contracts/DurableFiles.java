@@ -3,10 +3,8 @@ package org.assemblyengine.studio.contracts;
 import java.io.IOException;
 import java.nio.channels.FileChannel;
 import java.nio.file.CopyOption;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
-import java.nio.file.StandardOpenOption;
 import java.util.Objects;
 import org.assemblyengine.studio.diagnostics.StudioDiagnostics;
 
@@ -28,6 +26,12 @@ public final class DurableFiles {
     void move(Path temporary, Path target, CopyOption... options) throws IOException;
 
     void forceFolder(Path folder) throws IOException;
+
+    /// Forces what is already open, such as a file or a folder reached from a held folder, which
+    /// has no path to force it by.
+    default void force(FileChannel channel) throws IOException {
+      channel.force(true);
+    }
   }
 
   /// Windows cannot open a folder to force it. Its rename is journaled by NTFS, so a replacement
@@ -36,28 +40,24 @@ public final class DurableFiles {
       !System.getProperty("os.name", "").startsWith("Windows");
 
   /// The real filesystem. `force(true)` is a full flush on macOS, which takes some milliseconds.
+  /// Paths in a folder [WorldFolder] holds are reached from it.
   public static final Steps SYSTEM =
       new Steps() {
         @Override
         public void forceFile(Path file) throws IOException {
           // Forcing through a read channel flushes every write to the file, and works on a
           // temporary whose kept mode is read only.
-          try (var channel = FileChannel.open(file, StandardOpenOption.READ)) {
-            channel.force(true);
-          }
+          WorldFiles.force(file);
         }
 
         @Override
         public void move(Path temporary, Path target, CopyOption... options) throws IOException {
-          Files.move(temporary, target, options);
+          WorldFiles.move(temporary, target, options);
         }
 
         @Override
         public void forceFolder(Path folder) throws IOException {
-          if (!FOLDERS_FORCE) return;
-          try (var channel = FileChannel.open(folder, StandardOpenOption.READ)) {
-            channel.force(true);
-          }
+          if (FOLDERS_FORCE) WorldFiles.forceFolder(folder);
         }
       };
 
@@ -72,6 +72,13 @@ public final class DurableFiles {
   /// @throws IOException if the file cannot be forced; nothing should be replaced then
   public static void force(Path temporary) throws IOException {
     steps().forceFile(temporary);
+  }
+
+  /// Forces what `channel` has open.
+  ///
+  /// @throws IOException if it cannot be forced
+  public static void forceOpen(FileChannel channel) throws IOException {
+    steps().force(channel);
   }
 
   /// Renames a forced `temporary` over `target` atomically, then forces their folder.

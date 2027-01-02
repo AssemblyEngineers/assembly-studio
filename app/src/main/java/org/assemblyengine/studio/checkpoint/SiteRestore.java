@@ -2,7 +2,6 @@ package org.assemblyengine.studio.checkpoint;
 
 import java.io.IOException;
 import java.nio.file.DirectoryNotEmptyException;
-import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
@@ -17,6 +16,8 @@ import java.util.stream.Stream;
 import org.assemblyengine.studio.artifacts.SiteWriteLock;
 import org.assemblyengine.studio.checkpoint.CheckpointStore.Restoration;
 import org.assemblyengine.studio.contracts.SitePath;
+import org.assemblyengine.studio.contracts.WorldFiles;
+import org.assemblyengine.studio.contracts.WorldFolder;
 import org.jspecify.annotations.Nullable;
 
 /// The only code in the store that changes the site's files, through its [FileWrites]. Each write
@@ -88,7 +89,7 @@ final class SiteRestore {
       for (var path : plan.createFolders()) {
         unconverted();
         checkFolderTarget(path);
-        Files.createDirectories(site.resolve(path));
+        WorldFiles.createDirectories(site.resolve(path));
         respellFolders(path + "/", folders);
         created.add(path);
       }
@@ -146,7 +147,7 @@ final class SiteRestore {
     for (var dir = site.resolve(path).getParent();
         dir != null && dir.startsWith(site);
         dir = dir.getParent())
-      if (!Files.notExists(dir, LinkOption.NOFOLLOW_LINKS)) writes.forceStep(dir);
+      if (!WorldFiles.notExists(dir, LinkOption.NOFOLLOW_LINKS)) writes.forceStep(dir);
   }
 
   /// The deletions that must come before the writes: what stands at or under a written path or
@@ -214,10 +215,15 @@ final class SiteRestore {
   /// Checks that the file at `path` is still the `approved` version and can be written.
   ///
   /// @throws TargetChanged if it is not
-  void requireApproved(String path, @Nullable String approved) throws TargetChanged {
+  /// @throws IOException if a folder above it was swapped, which says nothing about the file. The
+  ///   restore then stays unfinished, to be finished once the folder is back, and is not recorded
+  ///   as a conflict.
+  void requireApproved(String path, @Nullable String approved) throws IOException {
     try {
       SitePath.requireWritable(site, Path.of(path));
       if (standing(path).equals(approved)) return;
+    } catch (WorldFolder.Swapped swapped) {
+      throw swapped;
     } catch (IOException changed) {
       throw new TargetChanged(path, changed);
     }
@@ -253,6 +259,8 @@ final class SiteRestore {
       SitePath.requireWritable(site, Path.of(path));
       removeEmptyFolder(site.resolve(path));
       SiteFiles.regularFile(site, site.resolve(path));
+    } catch (WorldFolder.Swapped swapped) {
+      throw swapped;
     } catch (IOException changed) {
       throw new TargetChanged(path, changed);
     }
@@ -281,12 +289,12 @@ final class SiteRestore {
   /// removal of the last file in a folder and of the folder leaves one. A folder with anything else
   /// in it stays, and the write is refused.
   private static void removeEmptyFolder(Path at) throws IOException {
-    if (!Files.isDirectory(at, LinkOption.NOFOLLOW_LINKS)) return;
-    try (var children = Files.newDirectoryStream(at)) {
+    if (!WorldFiles.isDirectory(at, LinkOption.NOFOLLOW_LINKS)) return;
+    try (var children = WorldFiles.newDirectoryStream(at)) {
       for (var child : children) removeEmptyFolder(child);
     }
     try {
-      Files.delete(at);
+      WorldFiles.delete(at);
     } catch (DirectoryNotEmptyException full) {
       // What it holds is left, and the caller sees a folder still standing.
     }
@@ -310,10 +318,12 @@ final class SiteRestore {
     return mutate;
   }
 
-  private boolean checkFolderTarget(String path) throws TargetChanged {
+  private boolean checkFolderTarget(String path) throws IOException {
     try {
       SitePath.requireWritable(site, Path.of(path));
       return SiteFiles.directoryExists(site, path);
+    } catch (WorldFolder.Swapped swapped) {
+      throw swapped;
     } catch (IOException changed) {
       throw new TargetChanged(path, changed);
     }
@@ -321,7 +331,7 @@ final class SiteRestore {
 
   private void removeFolder(String path) throws IOException {
     try {
-      Files.deleteIfExists(site.resolve(path));
+      WorldFiles.deleteIfExists(site.resolve(path));
     } catch (DirectoryNotEmptyException changed) {
       throw new TargetChanged(path, changed);
     }
@@ -334,7 +344,7 @@ final class SiteRestore {
         !at.equals(site) && !at.equals(boundary);
         at = Objects.requireNonNull(at.getParent())) {
       try {
-        if (SiteFiles.directoryExists(site, SiteFiles.relative(site, at))) Files.delete(at);
+        if (SiteFiles.directoryExists(site, SiteFiles.relative(site, at))) WorldFiles.delete(at);
       } catch (NoSuchFileException gone) {
         // Already removed, so the next one up may be empty too.
       } catch (DirectoryNotEmptyException full) {
@@ -349,12 +359,12 @@ final class SiteRestore {
   /// A crash can leave the temporary file of an atomic write beside its target.
   private void removeTemporaries(Checkpoint from, Set<Path> folders) {
     for (var directory : folders) {
-      try (Stream<Path> children = Files.list(directory)) {
+      try (Stream<Path> children = WorldFiles.list(directory)) {
         for (var child : children.toList()) {
           var name = child.getFileName().toString();
           if (name.startsWith(FileWrites.TEMPORARY_PREFIX)
               && name.endsWith(".tmp")
-              && !from.contains(SiteFiles.relative(site, child))) Files.deleteIfExists(child);
+              && !from.contains(SiteFiles.relative(site, child))) WorldFiles.deleteIfExists(child);
         }
       } catch (IOException unreadable) {
         // The folder is gone or unreadable, and so holds nothing to clean.
