@@ -279,7 +279,7 @@ final class DisplayedReview {
     var state = decisions.view();
     if (!pane.showingAgent()) scene.clear();
     var conflict = decisions.conflict(dirtyFiles.get());
-    var check = agentCheck(made, state, observed, findings.inFiles());
+    var check = agentCheck(made, state, observed, findings);
     boolean cellsPending = check.cellsPending() && conflict == null && !earlierCells;
     var cells = check.comparison(made, conflict != null);
     comparison.compareCells(cells);
@@ -304,7 +304,7 @@ final class DisplayedReview {
       Review made,
       ProposalView state,
       ProposedFileCheck.Publication observed,
-      List<Finding> findings) {
+      ProposedFileCheck.ReviewFindings findings) {
     if (state.reopened()) return ProposedFileCheck.held();
     if (session.adopting()) return ProposedFileCheck.adopting();
     return observed.assessFiles(made, state.decidedFiles(), dirtyDesign(), lsp::buffer, findings);

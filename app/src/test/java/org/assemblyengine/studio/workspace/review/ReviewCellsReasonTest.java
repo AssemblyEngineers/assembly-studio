@@ -196,6 +196,29 @@ class ReviewCellsReasonTest {
   }
 
   @Test
+  void anOutsideStopNeedsACompletedSourceCheckOfTheChosenInputs() {
+    var outside = ProposedFileCheck.reviewFindings(Set.of(), List.of(finding("other.ae", "error")));
+    var settled = new ProposedFileCheck.EngineState(false, true, false, null);
+    assertEquals(
+        ProposedFileCheck.Standing.STALE,
+        ProposedFileCheck.evaluate(settled, outside, null, false).standing());
+    for (var state :
+        List.of(
+            new ProposedFileCheck.EngineState(true, true, false, null),
+            new ProposedFileCheck.EngineState(false, false, false, null),
+            new ProposedFileCheck.EngineState(false, true, false, stop("exited")))) {
+      assertEquals(
+          ProposedFileCheck.Standing.STALE,
+          ProposedFileCheck.evaluate(state, outside, null, true).standing());
+    }
+    var warning =
+        ProposedFileCheck.reviewFindings(Set.of(), List.of(finding("other.ae", "warning")));
+    assertEquals(
+        ProposedFileCheck.Standing.STALE,
+        ProposedFileCheck.evaluate(settled, warning, null, true).standing());
+  }
+
+  @Test
   void onlyARelevantCheckCanAttributePendingCellsToASolve() {
     var waiting = new ProposedFileCheck.EngineState(false, false, true, null);
     var stopped = new ProposedFileCheck.EngineState(false, false, true, stop("exited"));
