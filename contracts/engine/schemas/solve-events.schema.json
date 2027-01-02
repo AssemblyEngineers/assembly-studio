@@ -93,7 +93,7 @@
     },
     "explanation": {
       "type": "object", "additionalProperties": false,
-      "required": ["standing", "category", "summary", "source", "facts", "details", "steps", "related", "fixes", "root", "references"],
+      "required": ["standing", "category", "summary", "source", "facts", "details", "steps", "primary", "related", "fixes", "root", "references"],
       "properties": {
         "standing": {"enum": ["error", "warning", "pending"]},
         "category": {"enum": ["source", "input", "component", "environment", "engine"]},
@@ -103,10 +103,8 @@
         "details": {"type": "array", "items": {"type": "string"}},
         "steps": {"type": "array", "items": {"type": "object", "additionalProperties": false,
           "required": ["text", "example"], "properties": {"text": {"type": "string"}, "example": {"type": ["string", "null"]}}}},
-        "related": {"type": "array", "items": {"type": "object", "additionalProperties": false,
-          "required": ["path", "start", "end", "message"], "properties": {"path": {"type": "string"},
-            "start": {"$ref": "#/$defs/sourcePosition"}, "end": {"$ref": "#/$defs/sourcePosition"},
-            "message": {"type": "string"}}}},
+        "primary": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/sourcePlace"}]},
+        "related": {"type": "array", "items": {"$ref": "#/$defs/sourcePlace"}},
         "fixes": {"type": "array", "items": {"type": "object", "additionalProperties": false,
           "required": ["title", "effect", "preferred", "edits"], "properties": {
             "title": {"type": "string"}, "effect": {"type": "string"}, "preferred": {"type": "boolean"},
@@ -117,6 +115,12 @@
         "root": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/finding"}]},
         "references": {"type": "array", "items": {"type": "string"}}
       }
+    },
+    "sourcePlace": {
+      "type": "object", "additionalProperties": false,
+      "required": ["path", "start", "end", "message"], "properties": {"path": {"type": "string"},
+        "start": {"$ref": "#/$defs/sourcePosition"}, "end": {"$ref": "#/$defs/sourcePosition"},
+        "message": {"type": "string"}}
     },
     "sourcePosition": {
       "type": "array", "minItems": 2, "maxItems": 2, "items": {"type": "integer", "minimum": 1}
