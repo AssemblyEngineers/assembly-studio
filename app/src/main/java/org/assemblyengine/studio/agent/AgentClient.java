@@ -26,6 +26,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
@@ -39,7 +40,6 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.function.Consumer;
 import java.util.function.Function;
-import java.util.regex.Pattern;
 import org.assemblyengine.studio.diagnostics.TraceOnly;
 import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.lifecycle.ChildProcesses;
@@ -52,11 +52,32 @@ import org.slf4j.LoggerFactory;
 /// lifecycle changes before dispatching updates or completing requests elsewhere. There is no
 /// automatic restart: a crash must not silently repeat a turn or permission decision.
 public final class AgentClient implements AutoCloseable {
-  // A refusal's reason is the agent's own text and goes into the log. Only plain words pass, so
-  // that no path, address, quotation or long run such as a key goes with them.
-  private static final Pattern PLAIN_REASON =
-      Pattern.compile("(?!.*(?:[A-Za-z]\\.[A-Za-z]|\\S{32}))[A-Za-z0-9 ,.:;'()-]{1,200}");
-  private static final Pattern PLAIN_NAME = Pattern.compile("[A-Za-z0-9._\\[\\]-]{1,64}");
+  // An option's id, its values and the reason for a refusal are all the agent's own text, which can
+  // name a person or a server or hold a key, and no test of its shape can tell. The log takes them
+  // only when they are on these lists.
+  private static final Set<String> LOGGED_OPTIONS = Set.of("mode", "model", "effort", "thinking");
+  private static final Set<String> LOGGED_VALUES =
+      Set.of(
+          "default",
+          "acceptEdits",
+          "plan",
+          "auto",
+          "dontAsk",
+          "bypassPermissions",
+          "off",
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max",
+          "true",
+          "false");
+  // How the Claude adapter refuses a mode, with the mode left out.
+  private static final List<String> LOGGED_REASONS =
+      List.of(
+          "Cannot set permission mode to %s: auto mode disabled by settings",
+          "Invalid params: Mode %s is not available in this session");
+  private static final String NOT_LOGGED = "[not logged]";
   private static final Logger LOG = LoggerFactory.getLogger(AgentClient.class);
   private static final int MAX_LINE = 8 * 1024 * 1024;
   private static final int QUEUE_LIMIT = 1024;
@@ -270,17 +291,21 @@ public final class AgentClient implements AutoCloseable {
   }
 
   private static void logRefusal(String option, String value, Refusal refusal) {
-    var reason = refusal.reason().map(said -> plain(PLAIN_REASON, said.raw())).orElse("none given");
+    var reason = refusal.reason().map(said -> logged(said.raw(), value)).orElse("none given");
     LOG.warn(
         "The agent refused to set {} to {} (code {}), reason: {}",
-        plain(PLAIN_NAME, option),
-        plain(PLAIN_NAME, value),
+        LOGGED_OPTIONS.contains(option) ? option : NOT_LOGGED,
+        LOGGED_VALUES.contains(value) ? value : NOT_LOGGED,
         refusal.code(),
         reason);
   }
 
-  private static String plain(Pattern allowed, String text) {
-    return allowed.matcher(text).matches() ? text : "[not logged]";
+  /// The reason as the log takes it: one of the known texts about the mode that was asked for.
+  private static String logged(String reason, String mode) {
+    boolean known =
+        LOGGED_VALUES.contains(mode)
+            && LOGGED_REASONS.stream().anyMatch(text -> text.formatted(mode).equals(reason));
+    return known ? reason : NOT_LOGGED;
   }
 
   private List<ConfigOption> offered(List<ConfigOption> options) {

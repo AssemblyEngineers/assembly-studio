@@ -290,6 +290,160 @@ class AgentOptionsTest {
         () -> assertEquals("off", options.find("thinking").orElseThrow().currentValue()));
   }
 
+  private static Map<String, Object> opening(String thinking) {
+    return Map.of("sessionId", "s", "configOptions", all(thinking, "default").get("configOptions"));
+  }
+
+  private String thinkingShown() {
+    return options.find("thinking").orElseThrow().currentValue();
+  }
+
+  private void choose(String id, String value) throws Exception {
+    SwingUtilities.invokeAndWait(() -> options.choose(id, value));
+  }
+
+  private void update(String thinking) {
+    options.replace(AgentProtocol.configOptions(all(thinking, "default").get("configOptions")));
+  }
+
+  private boolean remembered(String thinking) {
+    return preferences.agentChoices(KEY, "thinking").contains(thinking);
+  }
+
+  private boolean refusalSaid() {
+    return problems.stream().anyMatch(line -> !line.isEmpty());
+  }
+
+  // In the tests below the agent holds an answer back until Studio sends one more choice, so that
+  // the answers reach the event thread in the order each test is about.
+
+  @Test
+  void anOlderChoiceTheAgentTookIsNotSaidToBeTheAgentsOwn() throws Exception {
+    open(
+        opening("off"),
+        List.of(
+            set(4, "thinking", "medium"),
+            reply(4, all("medium", "default")),
+            set(5, "thinking", "high"),
+            set(6, "thinking", "off"),
+            reply(5, all("high", "default")),
+            set(7, "mode", "plan"),
+            thrown(6, "Not now"),
+            thrown(7, "Not now")));
+    choose("thinking", "medium");
+    await(() -> remembered("medium"));
+    choose("thinking", "high");
+    choose("thinking", "off");
+    await(() -> remembered("high"));
+    choose("mode", "plan");
+    await(() -> thinkingShown().equals("high") && idle());
+    SwingUtilities.invokeAndWait(() -> assertEquals(List.of(), overrides));
+  }
+
+  /// The update that says High is the agent's answer to the older choice, ahead of the reply.
+  @Test
+  void aValueAnOlderChoiceAskedForIsNotSaidToBeTheAgentsOwnBeforeItsReply() throws Exception {
+    open(
+        opening("off"),
+        List.of(
+            set(4, "thinking", "medium"),
+            reply(4, all("medium", "default")),
+            set(5, "thinking", "high"),
+            set(6, "thinking", "off"),
+            thrown(6, "Not now"),
+            set(7, "mode", "plan"),
+            reply(5, all("high", "default")),
+            thrown(7, "Not now")));
+    choose("thinking", "medium");
+    await(() -> remembered("medium"));
+    SwingUtilities.invokeAndWait(() -> {
+      options.choose("thinking", "high");
+      update("high");
+      options.choose("thinking", "off");
+    });
+    await(this::refusalSaid);
+    SwingUtilities.invokeAndWait(() -> assertEquals(List.of(), overrides));
+    choose("mode", "plan");
+    await(() -> remembered("high"));
+    SwingUtilities.invokeAndWait(() -> {
+      assertEquals("high", thinkingShown());
+      assertEquals(List.of(), overrides);
+    });
+  }
+
+  @Test
+  void anOlderChoiceAnsweredAfterTheNewerOneWasRefusedComesOnShow() throws Exception {
+    open(
+        opening("medium"),
+        List.of(
+            set(4, "thinking", "high"),
+            set(5, "thinking", "off"),
+            thrown(5, "Not now"),
+            set(6, "mode", "plan"),
+            reply(4, all("high", "default")),
+            thrown(6, "Not now")));
+    SwingUtilities.invokeAndWait(() -> {
+      options.choose("thinking", "high");
+      update("medium");
+      options.choose("thinking", "off");
+    });
+    await(this::refusalSaid);
+    SwingUtilities.invokeAndWait(() -> assertEquals("medium", thinkingShown()));
+    choose("mode", "plan");
+    await(() -> thinkingShown().equals("high"));
+  }
+
+  /// A reply to another option, sent later and in first, says nothing about this one once an update
+  /// has been taken.
+  @Test
+  void aReplyForAnotherOptionDoesNotHideAnOlderAnswer() throws Exception {
+    open(
+        opening("medium"),
+        List.of(
+            set(4, "thinking", "high"),
+            set(5, "thinking", "off"),
+            set(6, "mode", "plan"),
+            reply(6, all("medium", "default")),
+            set(7, "mode", "plan"),
+            reply(4, all("high", "default")),
+            thrown(5, "Not now"),
+            thrown(7, "Not now")));
+    SwingUtilities.invokeAndWait(() -> {
+      options.choose("thinking", "high");
+      options.choose("thinking", "off");
+      options.choose("mode", "plan");
+      update("medium");
+    });
+    await(() -> !overrides.isEmpty());
+    choose("mode", "plan");
+    await(() -> thinkingShown().equals("high"));
+  }
+
+  @Test
+  void anOlderAnswerThatArrivesLastDoesNotReplaceTheNewerOne() throws Exception {
+    open(
+        opening("medium"),
+        List.of(
+            set(4, "thinking", "high"),
+            set(5, "thinking", "off"),
+            reply(5, all("off", "default")),
+            set(6, "mode", "plan"),
+            reply(4, all("high", "default")),
+            thrown(6, "Not now")));
+    SwingUtilities.invokeAndWait(() -> {
+      options.choose("thinking", "high");
+      options.choose("thinking", "off");
+    });
+    await(() -> remembered("off"));
+    choose("mode", "plan");
+    await(() -> remembered("high") && refusalSaid());
+    SwingUtilities.invokeAndWait(() -> {
+      assertEquals("off", thinkingShown());
+      update("off");
+      assertEquals(List.of(), overrides, "Off is still the choice the agent took last");
+    });
+  }
+
   @Test
   void anUpdateFromTheAgentReplacesWhatIsShown() throws Exception {
     open(

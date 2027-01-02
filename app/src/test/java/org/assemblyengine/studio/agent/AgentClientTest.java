@@ -13,6 +13,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
@@ -22,6 +23,7 @@ import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.regex.Pattern;
 import org.assemblyengine.studio.agent.AgentProtocol.PermissionDecision;
 import org.assemblyengine.studio.agent.AgentProtocol.PermissionOption;
 import org.assemblyengine.studio.agent.AgentProtocol.PermissionRequest;
@@ -809,22 +811,34 @@ class AgentClientTest {
     assertEquals(List.of(both, both, both), modesOffered("another-agent"));
   }
 
+  /// An option's id, its values and a refusal's reason are the agent's own text. Any of them can
+  /// name a person or a server or hold a key while looking like plain words.
   @Test
-  void aRefusedChoiceIsLoggedWithTheAgentsReasonUnlessItCouldNameAFile() throws Exception {
+  void aRefusalIsLoggedWithoutAnyTextTheAgentWroteItself() throws Exception {
     var children = new ChildProcesses(ChildProcesses.Waits.DEFAULT);
-    var script =
-        miniOpening(
-            withOptions(THINKING),
-            expect(
-                3,
-                "session/set_config_option",
-                Map.of("sessionId", "s", "configId", "thinking", "value", "max")),
-            thrown(3, "Cannot set the level to max: turned off by settings"),
-            expect(
-                4,
-                "session/set_config_option",
-                Map.of("sessionId", "s", "configId", "thinking", "value", "high")),
-            thrown(4, "Cannot read /made-up/folder/settings.json"));
+    var known = "Cannot set permission mode to plan: auto mode disabled by settings";
+    var reasons =
+        List.of(
+            "User jsmith is not allowed to use plan mode",
+            "invalid password hunter2",
+            "API key abcd1234efgh5678 was refused",
+            "Cannot reach play2.local",
+            "Cannot reach buildbox",
+            "Cannot set permission mode to jsmith: auto mode disabled by settings",
+            known + " for jsmith");
+    var tail = new ArrayList<Map<String, Object>>();
+    tail.add(setting(3, "mode", "plan"));
+    tail.add(thrown(3, known));
+    for (int i = 0; i < reasons.size(); i++) {
+      tail.add(setting(4 + i, "mode", "plan"));
+      tail.add(thrown(4 + i, reasons.get(i)));
+    }
+    var named = 4 + reasons.size();
+    tail.add(setting(named, "play2.local", "buildbox"));
+    tail.add(
+        thrown(named, "Cannot set permission mode to buildbox: auto mode disabled by settings"));
+    @SuppressWarnings("unchecked")
+    var script = miniOpening(withOptions(THINKING), tail.toArray(Map[]::new));
     try (var client =
         start(
             script,
@@ -834,19 +848,38 @@ class AgentClientTest {
       client.initialize().get(5, TimeUnit.SECONDS);
       var session = client.newSession().get(5, TimeUnit.SECONDS);
       var log = new CapturedLog();
-      for (var value : List.of("max", "high")) {
-        var reply = client.setConfigOption(session, "thinking", value);
-        assertThrows(ExecutionException.class, () -> reply.get(5, TimeUnit.SECONDS));
-      }
+      for (int i = 0; i <= reasons.size(); i++)
+        assertRefused(client.setConfigOption(session, "mode", "plan"));
+      assertRefused(client.setConfigOption(session, "play2.local", "buildbox"));
 
+      var refused = "The agent refused to set mode to plan (code -32603), reason: ";
+      log.await(refused + known);
       log.await(
-          "The agent refused to set thinking to max (code -32603), reason: Cannot set the level to"
-              + " max: turned off by settings");
-      log.await("The agent refused to set thinking to high (code -32603), reason: [not logged]");
-      assertFalse(log.text().contains("made-up"), log.text());
+          "The agent refused to set [not logged] to [not logged] (code -32603), reason: [not"
+              + " logged]");
+      var deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+      while (log.text().split(Pattern.quote(refused + "[not logged]"), -1).length <= reasons.size()
+          && System.nanoTime() < deadline) Thread.sleep(10);
+      assertEquals(
+          reasons.size() + 1,
+          log.text().split(Pattern.quote(refused + "[not logged]"), -1).length,
+          log.text());
+      for (var secret : List.of("jsmith", "hunter2", "abcd1234efgh5678", "play2", "buildbox"))
+        assertFalse(log.text().contains(secret), log.text());
     } finally {
       children.stopAll();
     }
+  }
+
+  private static void assertRefused(CompletableFuture<?> reply) {
+    assertThrows(ExecutionException.class, () -> reply.get(5, TimeUnit.SECONDS));
+  }
+
+  private static Map<String, Object> setting(int id, String option, String value) {
+    return expect(
+        id,
+        "session/set_config_option",
+        Map.of("sessionId", "s", "configId", option, "value", value));
   }
 
   private static Map<String, Object> thrown(int id, String details) {
