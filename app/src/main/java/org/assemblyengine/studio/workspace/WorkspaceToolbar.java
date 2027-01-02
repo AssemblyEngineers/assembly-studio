@@ -91,8 +91,10 @@ final class WorkspaceToolbar extends StudioPanel {
   private @Nullable SolveStatus solveStatus;
   private @Nullable String solveBlocked;
   private boolean solveWaiting;
-  private @Nullable String solveTarget;
+  private @Nullable Unselected unselected;
   private final JLabel solveWait = Ui.small(EditorPanel.SOLVE_ADMISSION_WAIT, "text-secondary");
+  // Beside the capsule, not in it, so that only the words give way on a narrow window.
+  private final JLabel solveReason = Ui.small("", "text-secondary");
   private final Map<ExtensionCommand, ToolEntry> extensionButtons = new LinkedHashMap<>();
   private final ButtonGroup extensionTools = new ButtonGroup();
   private Runnable drawingToolsChanged = () -> {};
@@ -109,6 +111,33 @@ final class WorkspaceToolbar extends StudioPanel {
   private final Map<String, JButton> history = new LinkedHashMap<>();
   private final Mode mode;
   private List<ExtensionGroup> extensionGroups = List.of();
+
+  /// What Solve offers while no element is selected.
+  ///
+  /// @param action the registered action the button runs
+  /// @param hint what pressing it does, for the tooltip
+  record Unselected(String label, String action, String hint) {
+    /// The last solve, run again.
+    static Unselected last(String element) {
+      return one(element, LAST_SOLVE);
+    }
+
+    /// The one element the design waits for a solve of.
+    static Unselected needed(String element) {
+      return one(element, "solve.for-plan");
+    }
+
+    /// Several elements that need a solve, under the name of the command that solves them.
+    static Unselected allNeeded() {
+      var action = Actions.get("solve.out-of-date");
+      return new Unselected(
+          action.name(), action.id(), "Nothing changes until you accept the results.");
+    }
+
+    private static Unselected one(String element, String action) {
+      return new Unselected("Solve " + element, action, "Selects " + element + " and solves it.");
+    }
+  }
 
   record ExtensionGroup(String componentId, String title, List<ExtensionCommand> commands) {
     ExtensionGroup {
@@ -165,6 +194,10 @@ final class WorkspaceToolbar extends StudioPanel {
     extensionArea.add(selectEntry);
     configureRunWidget();
     add(runWidget);
+    solveReason.setName("workspaceSolveReason");
+    solveReason.setBorder(Ui.pad(0, StudioTheme.px("space-8"), 0, 0));
+    solveReason.setVisible(false);
+    add(solveReason);
     add(Box.createHorizontalGlue());
     step(CommandFlow.NEW_DESIGN, "workspaceNewDesign", true);
     step(CommandFlow.FETCH, "workspaceFetchWorld", true);
@@ -524,16 +557,16 @@ final class WorkspaceToolbar extends StudioPanel {
   ///   widget in its place, disabled, and no reason hides it
   /// @param waiting whether a solve is held until the design check settles: the widget says so and
   ///   offers Cancel solve, as Review does for an Accept that waits for the same check
-  /// @param target the element Solve selects and solves while none is selected, or null
+  /// @param offer what Solve runs while none is selected, or null
   void solveStatus(
       @Nullable SolveStatus current,
       @Nullable String blocked,
       boolean waiting,
-      @Nullable String target) {
+      @Nullable Unselected offer) {
     closeOutdatedSolveMenu();
     solveBlocked = blocked;
     solveStatus = current;
-    solveTarget = current == null ? target : null;
+    unselected = current == null ? offer : null;
     if (solveWaiting != waiting) {
       solveWaiting = waiting;
       solveWait.setVisible(waiting);
@@ -541,7 +574,7 @@ final class WorkspaceToolbar extends StudioPanel {
       if (waiting) keys.put(ESCAPE, CANCEL_SOLVE);
       else keys.remove(ESCAPE);
     }
-    runWidget.setVisible(current != null || blocked != null || waiting || solveTarget != null);
+    runWidget.setVisible(current != null || blocked != null || waiting || unselected != null);
     refreshSolve();
   }
 
@@ -549,6 +582,7 @@ final class WorkspaceToolbar extends StudioPanel {
     var current = solveStatus;
     if (!runWidget.isVisible()) {
       presentSolve(null, false, null, "Solve");
+      sayWhy(null);
       return;
     }
     String label = solveLabel(current);
@@ -559,6 +593,8 @@ final class WorkspaceToolbar extends StudioPanel {
       String reason = context.unavailableReason(CANCEL_SOLVE);
       String hint = EditorPanel.SOLVE_ADMISSION_WAIT;
       presentSolve(CANCEL_SOLVE, reason == null, hint, label + ". " + hint);
+      // The wait has its own words beside Cancel solve.
+      sayWhy(null);
     } else if (current != null) {
       refreshSelectedSolve(current, label);
     } else {
@@ -579,7 +615,7 @@ final class WorkspaceToolbar extends StudioPanel {
   private String solveLabel(@Nullable SolveStatus current) {
     if (solveWaiting) return context.actionName(Actions.get(CANCEL_SOLVE));
     if (current != null) return "Solve " + current.element();
-    return solveTarget == null ? "Solve" : "Solve " + solveTarget;
+    return unselected == null ? "Solve" : unselected.label();
   }
 
   private void resizeSolveButton(String label) {
@@ -598,14 +634,18 @@ final class WorkspaceToolbar extends StudioPanel {
   }
 
   private void refreshUnselectedSolve(String label) {
-    if (solveTarget != null) {
-      String reason = solveBlocked != null ? solveBlocked : context.unavailableReason(LAST_SOLVE);
-      String hint = reason != null ? reason : "Selects " + solveTarget + " and solves it.";
-      presentSolve(reason == null ? LAST_SOLVE : null, reason == null, hint, label + ". " + hint);
+    var offer = unselected;
+    if (offer != null) {
+      var reason = solveBlocked != null ? solveBlocked : context.unavailableReason(offer.action());
+      String hint = reason != null ? reason : offer.hint();
+      presentSolve(
+          reason == null ? offer.action() : null, reason == null, hint, label + ". " + hint);
       solveMenu.setToolTipText(context.unavailableReason("solve.options"));
+      sayWhy(reason);
     } else {
       presentSolve(null, false, solveBlocked, label + ". " + solveBlocked);
       solveMenu.setToolTipText(solveBlocked);
+      sayWhy(solveBlocked);
     }
   }
 
@@ -617,6 +657,29 @@ final class WorkspaceToolbar extends StudioPanel {
     if (id == null && reason != null && current.state() == SolveStanding.UNAVAILABLE)
       presentSolve(null, false, reason, reason);
     else presentSolve(id, id != null && reason == null, hint, label + ". " + hint);
+    // Without a reason, the standing is what leaves Solve with nothing to run.
+    sayWhy(solve.isEnabled() ? null : reason != null ? reason : standing);
+  }
+
+  /// Writes why Solve is off beside it. A long reason ends in an ellipsis, and gives up its room
+  /// before any control on the bar does.
+  private void sayWhy(@Nullable String why) {
+    boolean shown = why != null;
+    if (why != null && !why.equals(solveReason.getText())) {
+      solveReason.setText(why);
+      solveReason.setToolTipText(why);
+      solveReason.setPreferredSize(null);
+      var size = solveReason.getPreferredSize();
+      size.width = Math.min(size.width, StudioTheme.px("toolbar-reason-max-width"));
+      solveReason.setPreferredSize(size);
+      solveReason.setMaximumSize(size);
+      solveReason.setMinimumSize(new Dimension(0, size.height));
+      revalidate();
+    }
+    if (solveReason.isVisible() != shown) {
+      solveReason.setVisible(shown);
+      revalidate();
+    }
   }
 
   private void presentSolve(

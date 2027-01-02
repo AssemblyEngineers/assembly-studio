@@ -90,6 +90,40 @@ final class SolveAvailability {
     return reason != null ? reason : "No loaded extension solves this site.";
   }
 
+  /// What Solve offers for the elements that need a solve while nothing is selected, or null. One
+  /// element is selected and solved as its module does it. Several, or one that no module can be
+  /// asked for, are solved together.
+  WorkspaceToolbar.@Nullable Unselected unselectedNeed() {
+    if (selection.current() != null) return null;
+    var needed = solves.needed();
+    if (needed.isEmpty()) return null;
+    var modules = extensions.get();
+    boolean alone =
+        needed.size() == 1
+            && modules != null
+            && modules.showsSolveSlot()
+            && solves.planTarget(needed) != null;
+    return alone
+        ? WorkspaceToolbar.Unselected.needed(needed.getFirst())
+        : WorkspaceToolbar.Unselected.allNeeded();
+  }
+
+  /// Why the first element a plan waits for can't be selected and solved, or null.
+  @Nullable String forPlanReason() {
+    var needed = solves.needed();
+    if (needed.isEmpty()) return "No plan is waiting for a solve.";
+    var refusal = startRefusal();
+    if (refusal != null) return refusal;
+    var modules = extensions.get();
+    if (modules == null) return "The engine is not ready.";
+    if (engine.get() == ExtensionWorkspace.SolveEngine.STARTING) return "The engine is starting.";
+    var intent = solves.planTarget(needed);
+    if (intent != null) return modules.recallUnavailableReason(intent.target());
+    return language.checkingDesign()
+        ? "Wait for the design check to finish."
+        : "Studio can’t find " + needed.getFirst() + " in the design.";
+  }
+
   /// Why no solve may start now, whatever is selected, or null.
   @Nullable String startRefusal() {
     var waiting = restoreReason.get();

@@ -3106,11 +3106,17 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     var solve = report == null ? null : report.standing();
     var recall = solve == null ? solves.rememberedSolve() : null;
     var availability = siteCommands.solveAvailability();
-    toolbar.solveStatus(
-        solve,
-        availability.blockedReason(report, recall),
-        availability.waitingForCheck(),
-        recall == null ? null : recall.name());
+    boolean waiting = availability.waitingForCheck();
+    var needed = solve == null ? availability.unselectedNeed() : null;
+    // A solve the design waits for comes before running the last one again. Its action says itself
+    // why it can't run.
+    if (needed != null) toolbar.solveStatus(null, null, waiting, needed);
+    else
+      toolbar.solveStatus(
+          solve,
+          availability.blockedReason(report, recall),
+          waiting,
+          recall == null ? null : WorkspaceToolbar.Unselected.last(recall.name()));
     if (localScene != null) localScene.solveStatus(solve);
     view3d.cellRoleNames(extensions.cellRoleNames(selectedComponent()));
   }

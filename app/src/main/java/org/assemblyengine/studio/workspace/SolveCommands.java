@@ -91,8 +91,8 @@ final class SolveCommands {
     commands.bind("solve.out-of-date", this::solveOutOfDate, this::outOfDateReason);
     commands.bind(
         "solve.for-plan",
-        () -> status.runAction("solve.for-plan"),
-        () -> status.hasAction("solve.for-plan") ? null : "No plan is waiting for a solve.");
+        this::solveNeeded,
+        () -> status.hasAction("solve.for-plan") ? null : availability.forPlanReason());
     commands.bind("solve.cancel", this::cancel, this::cancelReason);
   }
 
@@ -108,6 +108,15 @@ final class SolveCommands {
     var target = solves.planTarget(names);
     if (target == null) status.message("The listed elements no longer need a solve.");
     else start(target);
+  }
+
+  /// A request that was refused for this solve is already waiting for it, so the elements are
+  /// solved whether or not the status bar still offers to.
+  private void solveNeeded() {
+    var needed = solves.needed();
+    // With nothing left to solve, a standing offer is what says so.
+    if (needed.isEmpty()) status.runAction("solve.for-plan");
+    else solveForPlan(needed);
   }
 
   /// Solve with nothing selected selects the last solve's target, then solves it once its module
