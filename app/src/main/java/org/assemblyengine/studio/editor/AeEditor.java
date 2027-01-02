@@ -448,7 +448,8 @@ public final class AeEditor {
         new AutoCompletion(provider) {
           @Override
           protected void insertCompletion(Completion choice, boolean parameterList) {
-            if (area.entering()
+            if (choice instanceof AeCompletionProvider.Item
+                && area.entering()
                 && choice.getReplacementText().equals(provider.getAlreadyEnteredText(area))) {
               dismissCompletions();
               area.insertLineBreak();

@@ -169,6 +169,15 @@ class CompletionWindowTest {
         assertTrue(key.isConsumed());
       });
       assertEquals("pitch", onEdt(editor.area()::getText));
+      SwingUtilities.invokeAndWait(
+          () -> editor.showCompletions(new LanguageServer.Completions(List.of(), "Loading")));
+      awaitState(() -> popup() != null, "an informational note");
+      SwingUtilities.invokeAndWait(() -> {
+        var area = editor.area();
+        var key = new KeyEvent(area, KeyEvent.KEY_PRESSED, 0, 0, KeyEvent.VK_ENTER, '\n');
+        KeyboardFocusManager.getCurrentKeyboardFocusManager().redispatchEvent(area, key);
+      });
+      assertEquals("pitch", onEdt(editor.area()::getText));
     } finally {
       SwingUtilities.invokeAndWait(() -> {
         editor.dispose();
