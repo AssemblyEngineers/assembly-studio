@@ -139,6 +139,7 @@ public class DialogScaffold extends StudioPanel {
   private boolean answersFromFields;
   private boolean safePrimary;
   private Runnable onDismiss = () -> {};
+  private Runnable onClose = () -> {};
   private boolean dismissed;
   private @Nullable JDialog dialog;
   // Whether this scaffold paints its own rounded card in a see-through window: a sheet, or a window
@@ -159,7 +160,10 @@ public class DialogScaffold extends StudioPanel {
     setLayout(new Stack());
     setOpaque(true);
     close.setName("dialogClose");
-    close.addActionListener(event -> dismiss());
+    close.addActionListener(event -> {
+      onClose.run();
+      dismiss();
+    });
     add(buttons);
     rebuildButtons();
     getInputMap(WHEN_IN_FOCUSED_WINDOW).put(KeyStroke.getKeyStroke("ESCAPE"), DISMISS);
@@ -327,6 +331,13 @@ public class DialogScaffold extends StudioPanel {
   /// Cancel; one that reports or edits says Close.
   public DialogScaffold closeLabel(String label) {
     close.setText(label);
+    return this;
+  }
+
+  /// Runs when the Close or Cancel button is pressed, before the dialog is dismissed. Escape and a
+  /// window that closes dismiss without it, for a question whose refusal is remembered.
+  public DialogScaffold onCloseButton(Runnable action) {
+    onClose = action;
     return this;
   }
 
