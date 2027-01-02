@@ -9,7 +9,6 @@ import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.channels.Channels;
 import java.nio.channels.FileChannel;
-import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.OpenOption;
@@ -23,11 +22,10 @@ import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Objects;
-import java.util.Set;
 import org.assemblyengine.studio.artifacts.SiteWriteLock;
 import org.assemblyengine.studio.artifacts.WorldFormat;
-import org.assemblyengine.studio.contracts.SecureDirectories;
 import org.assemblyengine.studio.contracts.SitePath;
+import org.assemblyengine.studio.contracts.WorldFolder;
 import org.jspecify.annotations.Nullable;
 
 /// Descriptor-relative operations below a trusted site root. Checking a real path and then
@@ -47,28 +45,7 @@ final class StoreDisk {
   }
 
   SecureDirectoryStream<Path> directory(@Nullable Path path) throws IOException {
-    DirectoryStream<Path> stream;
-    try {
-      stream = Files.newDirectoryStream(site);
-    } catch (IOException failure) {
-      throw new SitePath.ReadFailure(ROOT, true, failure);
-    }
-    if (!(stream instanceof SecureDirectoryStream<Path> dir)) {
-      stream.close();
-      throw new IOException("This filesystem cannot open the solver files safely.");
-    }
-    if (path == null || path.equals(ROOT)) return dir;
-    try {
-      for (var name : path) {
-        var next = SecureDirectories.openChild(dir, name);
-        dir.close();
-        dir = next;
-      }
-      return dir;
-    } catch (IOException | RuntimeException e) {
-      dir.close();
-      throw e;
-    }
+    return WorldFolder.directory(site, path);
   }
 
   @Nullable BasicFileAttributes stat(Path path) throws IOException {
@@ -80,12 +57,7 @@ final class StoreDisk {
     var set = new HashSet<OpenOption>(List.of(options));
     set.add(NOFOLLOW_LINKS);
     if (set.contains(WRITE)) layout.checkLayout();
-    try (var d = directory(path.getParent())) {
-      var opened = d.newByteChannel(path.getFileName(), set);
-      if (opened instanceof FileChannel file) return file;
-      opened.close();
-      throw new IOException("The filesystem cannot sync solver files.");
-    }
+    return WorldFolder.channel(site, path, set);
   }
 
   private SitePath.Observation regular(Path file) throws IOException {
@@ -190,12 +162,7 @@ final class StoreDisk {
   }
 
   void sync(@Nullable Path dir) throws IOException {
-    try (var d = directory(dir);
-        var channel = d.newByteChannel(Path.of("."), Set.of(READ, NOFOLLOW_LINKS))) {
-      if (!(channel instanceof FileChannel f))
-        throw new IOException("Cannot sync the site directory.");
-      f.force(true);
-    }
+    WorldFolder.sync(site, dir);
   }
 
   Path temporaryDirectory() throws IOException {
@@ -230,20 +197,16 @@ final class StoreDisk {
   void move(Path old, Path dest) throws IOException {
     layout.checkLayout();
     SitePath.requireWritable(site, dest);
-    try (var src = directory(old.getParent());
-        var dst = directory(dest.getParent())) {
-      src.move(old.getFileName(), dst, dest.getFileName());
-    }
-    sync(dest.getParent());
-    if (!Objects.equals(old.getParent(), dest.getParent())) sync(old.getParent());
+    WorldFolder.rename(site, old, dest);
+    WorldFolder.sync(site, dest.getParent());
+    if (!Objects.equals(old.getParent(), dest.getParent())) WorldFolder.sync(site, old.getParent());
   }
 
   void delete(Path path, boolean directory) throws IOException {
     layout.checkLayout();
     SitePath.requireWritable(site, path);
-    try (var d = directory(path.getParent())) {
-      if (directory) d.deleteDirectory(path.getFileName());
-      else d.deleteFile(path.getFileName());
+    try {
+      WorldFolder.delete(site, path, directory);
     } catch (NoSuchFileException absent) {
       return;
     }
