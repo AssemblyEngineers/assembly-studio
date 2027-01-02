@@ -303,6 +303,15 @@ class WorldOwnershipTest {
         OwnershipIndexInspection.inspect(root, accepted).status());
   }
 
+  /// The converted manifest is the only thing here that names an index: the record has none.
+  @Test
+  void aConvertedWorldWithTheLockAloneMissesItsIndex() throws IOException {
+    receipt(true, null);
+    Files.createFile(Files.createDirectory(index).resolve("lock"));
+    expect(world(HASH, 0), OwnershipIndexInspection.Status.REFUSED);
+    expect(world(HASH, 1), OwnershipIndexInspection.Status.REFUSED);
+  }
+
   @Test
   void aWorldWithTheLockAloneHasNoIndexYet() throws IOException {
     Files.createDirectory(index);

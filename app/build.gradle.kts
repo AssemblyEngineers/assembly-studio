@@ -1015,6 +1015,7 @@ tasks.register<Test>("offlineTest") {
         includeTestsMatching("*FrozenReviewSiteChangeTest")
         includeTestsMatching("*MutationDefaultsTest")
         includeTestsMatching("*MutationPanelTest")
+        includeTestsMatching("*WorldOwnershipTest")
         includeTestsMatching("*MutationReviewTest")
         includeTestsMatching("*MutationEventsTest")
         includeTestsMatching("*FetchWorldTest")
