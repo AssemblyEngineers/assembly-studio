@@ -109,7 +109,8 @@ class ArchitectureTest {
           "lsp.RepairLocation",
           "lsp.ServeRefusal",
           "tools.ToolSession",
-          "workspace.drawing.DrawingToolCatalog");
+          "workspace.drawing.DrawingToolCatalog",
+          "workspace.editor.CompletionResponse");
 
   @Test
   void onlyFormatOwnersNameSiteAndWorldPaths() throws Exception {

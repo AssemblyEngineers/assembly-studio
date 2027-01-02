@@ -94,7 +94,48 @@ class InlineSourceArea extends OffscreenTextArea {
   private Runnable layoutChanged = () -> {};
   private @Nullable BiFunction<Integer, Point, JPopupMenu> contextMenu;
   private boolean locked;
+  private Runnable wordTyped = () -> {};
+  private boolean entering;
   private BiPredicate<Boolean, Runnable> deferredHistory = (redo, step) -> false;
+
+  void onWordTyped(Runnable listener) {
+    wordTyped = listener;
+  }
+
+  // Only the typing binding runs here, after Swing has updated the document and caret. A load,
+  // paste, undo or completion insertion can produce the same document events as a keystroke.
+  @Override
+  protected boolean processKeyBinding(
+      KeyStroke stroke, KeyEvent event, int condition, boolean pressed) {
+    char key = event.getKeyChar();
+    boolean typing =
+        event.getID() == KeyEvent.KEY_TYPED
+            && (Character.isLetterOrDigit(key) || key == '_')
+            && isEditable()
+            && isEnabled();
+    int before = getCaretPosition();
+    boolean replacedSelection = getSelectionStart() != getSelectionEnd();
+    boolean handled;
+    entering = pressed && event.getKeyCode() == KeyEvent.VK_ENTER;
+    try {
+      handled = super.processKeyBinding(stroke, event, condition, pressed);
+    } finally {
+      entering = false;
+    }
+    if (handled && typing && (replacedSelection || getCaretPosition() != before)) wordTyped.run();
+    return handled;
+  }
+
+  /// The popup uses the same action for Enter and Tab. Only Enter can start a new line.
+  boolean entering() {
+    return entering;
+  }
+
+  /// Use the editor's normal break action, including its indentation behavior.
+  void insertLineBreak() {
+    var action = getActionMap().get(DefaultEditorKit.insertBreakAction);
+    action.actionPerformed(new ActionEvent(this, ActionEvent.ACTION_PERFORMED, "\n"));
+  }
 
   /// Keeps the text from ever being typed into, whatever later makes editors editable again.
   void lockReadOnly() {

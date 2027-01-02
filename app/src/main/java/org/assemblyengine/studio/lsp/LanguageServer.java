@@ -835,7 +835,14 @@ public interface LanguageServer extends AutoCloseable {
   /// @param detail a short type or kind label shown beside the item
   /// @param doc the documentation shown when the item is selected
   /// @param source the display name of the component the item comes from
-  record Completion(String insert, String detail, String doc, String source) {}
+  /// @param label the name shown in the list
+  /// @param required whether the declaration requires this field
+  record Completion(
+      String insert, String detail, String doc, String source, String label, boolean required) {
+    public Completion(String insert, String detail, String doc, String source) {
+      this(insert, detail, doc, source, insert, false);
+    }
+  }
 
   /// Completions at a place.
   ///
