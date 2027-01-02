@@ -1244,6 +1244,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     framing = new SceneFraming(home, homeReady, this::place, this::outlineDeadlinePassed);
     openingPreview = new OpeningPreview(framing, home);
     setFocusable(true);
+    planChanges.onDismiss(this::closeComparison);
     // A card layout asks for the largest size of its cards, and the mode bar and the controls above
     // Top and Side add to it. The dock sizes the editor's tab row from the tabs' preferred
     // heights, so a pane that asks for more than the editor shrinks the findings. The pane takes
@@ -2358,6 +2359,13 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   public void pickNote(@Nullable String text) {
     notes.pick(text);
     showReadout();
+  }
+
+  /// Switches the "Plan changes" layer off, as the view's menu does. The bar leaves with it, so the
+  /// view takes the keyboard.
+  private void closeComparison() {
+    if (actions != null) MenuBars.dispatch(actions, "scene.toggle-plan");
+    requestFocusInWindow();
   }
 
   /// How the view looks at the open plan.

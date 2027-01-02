@@ -404,6 +404,30 @@ class SceneLayersTest {
     return null;
   }
 
+  private static Component named(Component component, String name) {
+    if (name.equals(component.getName())) return component;
+    if (component instanceof Container container)
+      for (var child : container.getComponents()) {
+        var result = named(child, name);
+        if (result != null) return result;
+      }
+    return null;
+  }
+
+  @Test
+  void theBarsCloseButtonSwitchesPlanChangesOff() throws Exception {
+    choosePlan();
+    until(() -> onUiThread(() -> named(view.view3dPane(), "planChangesBar").isVisible()));
+
+    SwingUtilities.invokeAndWait(
+        () -> ((JButton) named(view.view3dPane(), "planChangesClose")).doClick(0));
+
+    assertFalse(view.sceneLayers().plan().isVisible());
+    assertFalse(onUiThread(() -> named(view.view3dPane(), "planChangesBar").isVisible()));
+    SwingUtilities.invokeAndWait(() -> view.run("scene.toggle-plan"));
+    assertTrue(onUiThread(() -> named(view.view3dPane(), "planChangesBar").isVisible()));
+  }
+
   @Test
   void theTogglesAreAlwaysAvailableAndFlipTheirLayers() throws Exception {
     choosePlan();

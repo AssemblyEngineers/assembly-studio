@@ -54,7 +54,7 @@ public final class PlanChangesView {
   private final Subject subject;
   private final Runnable changed;
   private final Consumer<SliceSource.Extent> goTo;
-  private final PlanChangesBar bar = new PlanChangesBar(this);
+  private final PlanChangesBar bar;
   private final SplitDivider divider = new SplitDivider(this);
   private final HeldKey flipKey = new HeldKey();
   private PlanLayer.@Nullable State plan;
@@ -67,6 +67,7 @@ public final class PlanChangesView {
   private @Nullable Runnable pending;
   private Runnable drawnChanged = () -> {};
   private Consumer<String> unreached = reason -> {};
+  private Runnable dismissed = () -> {};
   // The group last gone to, or -1 before the first.
   private int at = -1;
 
@@ -77,6 +78,17 @@ public final class PlanChangesView {
     this.side = subject.opensOn;
     this.changed = changed;
     this.goTo = goTo;
+    // A review is not a layer of the view, so there is nothing for its bar to switch off.
+    this.bar = new PlanChangesBar(this, subject == Subject.PLAN);
+  }
+
+  /// Takes what the close button of a plan's bar does.
+  void onDismiss(Runnable run) {
+    dismissed = run;
+  }
+
+  void dismiss() {
+    dismissed.run();
   }
 
   PlanChangesBar bar() {

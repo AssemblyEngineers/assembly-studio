@@ -2,6 +2,7 @@ package org.assemblyengine.studio.workspace.plan;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.awt.Component;
@@ -20,6 +21,7 @@ import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.Banner;
 import org.assemblyengine.studio.workspace.worldchange.WorldChangeResult;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 
@@ -37,6 +39,10 @@ class PlanResultTest {
               + " Open the check in Run for the cells.",
           "view.runs",
           "Open Run");
+
+  private static final WorldChangeResult CHECKED =
+      new WorldChangeResult(
+          APPLIED, Banner.Kind.INFO, "Applied and checked", "The world matches.", null, null);
 
   private static Component named(Container root, String name) {
     for (var child : root.getComponents()) {
@@ -64,6 +70,31 @@ class PlanResultTest {
   private static void layout(Container part) {
     part.doLayout();
     for (var child : part.getComponents()) if (child instanceof Container next) layout(next);
+  }
+
+  @Test
+  void theResultOffersAComparisonTheViewHasLeft() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var pane = new PlanPane(SITE, plan -> {});
+      var dispatched = new ArrayList<String>();
+      pane.attachActions(recording(dispatched));
+      pane.showPlan(APPLIED, PlanInspection.inspect(SITE, APPLIED));
+      pane.result(CHECKED);
+      var row = (Container) named(pane, "selectedPlanResult");
+      assertNull(named(row, "selectedPlanComparison"));
+
+      pane.comparisonPutAway(APPLIED);
+      var compare = (JButton) named(row, "selectedPlanComparison");
+      assertEquals("Show comparison", compare.getText());
+      compare.doClick(0);
+      assertEquals(List.of("scene.toggle-plan"), dispatched);
+
+      pane.comparisonPutAway(null);
+      assertNull(named(row, "selectedPlanComparison"));
+      pane.comparisonPutAway(OTHER);
+      assertNull(named(row, "selectedPlanComparison"), "the comparison left is another plan's");
+    });
   }
 
   @ParameterizedTest

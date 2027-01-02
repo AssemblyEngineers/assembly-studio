@@ -1705,6 +1705,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
             this::run);
     marks.onFindingActions(() -> run("view.findings"), this::goToFindingSource);
     marks.onShowPlan(() -> run("view.plan"));
+    marks.onPutAway(planPane::comparisonPutAway);
 
     if (recording != null) connectRecordedCells();
     else preview.onTaken(reading -> view3d.useTakenCells(reading.runs(), reading.truncated()));
@@ -1831,6 +1832,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         status.previewHidden(!view3d.isShowing());
     });
     status.previewHidden(!view3d.isShowing());
+    scene.onWorldDrawn(this::showBuiltWorld);
     scene.bindSetup(
         this::engineTrusted,
         () -> startup != null && startup.choosingSnapshot(),
@@ -3537,9 +3539,17 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   private void operationChanged(OperationFollowThrough.State state) {
     if (dock instanceof DeskHooks desk) desk.operationChanged(state);
     if (!runs.verification().isCurrent(state)) return;
+    marks.buildChecked(state);
+    showBuiltWorld();
     runs.notices().changed(state);
     runs.last().checked(state);
     refreshCommandAvailability();
+  }
+
+  /// A check reads the world before the scene has drawn it, so the comparison of a verified build
+  /// stays until the scene says which world it drew.
+  private void showBuiltWorld() {
+    if (localScene != null) localScene.drawnWorld().ifPresent(marks::worldDrawn);
   }
 
   private void operationSaveNotice(SiteOperationVerification.Checkpoint checkpoint) {

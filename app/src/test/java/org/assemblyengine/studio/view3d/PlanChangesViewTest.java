@@ -16,9 +16,11 @@ import java.awt.event.MouseEvent;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.DoublePredicate;
+import javax.swing.JButton;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
 import javax.swing.SwingUtilities;
+import org.assemblyengine.studio.actions.Actions;
 import org.assemblyengine.studio.artifacts.PlanCellFiles.Change;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
@@ -62,6 +64,40 @@ class PlanChangesViewTest {
           if (child instanceof JLabel label && "planChangesCount".equals(label.getName()))
             return label.getText();
     throw new AssertionError("The bar has no count");
+  }
+
+  private static Component named(Container root, String name) {
+    for (var child : root.getComponents()) {
+      if (name.equals(child.getName())) return child;
+      if (child instanceof Container nested && named(nested, name) != null)
+        return named(nested, name);
+    }
+    return null;
+  }
+
+  @Test
+  void aPlansBarHasACloseButtonThatNamesItsKeys() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      var dismissed = new ArrayList<String>();
+      view.onDismiss(() -> dismissed.add("dismissed"));
+      view.show(threeApart("p-1"), true);
+      var close = (JButton) named(view.bar(), "planChangesClose");
+
+      assertEquals("Close comparison", close.getAccessibleContext().getAccessibleName());
+      var keys = Actions.get("scene.toggle-plan").keyText();
+      assertFalse(keys.isBlank());
+      assertEquals("Close comparison (" + keys + ")", close.getToolTipText());
+      close.doClick(0);
+      assertEquals(List.of("dismissed"), dismissed);
+    });
+  }
+
+  @Test
+  void aReviewsBarHasNoCloseButton() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      var review = new PlanChangesView(PlanChangesView.Subject.REVIEW, () -> {}, visited::add);
+      assertNull(named(review.bar(), "planChangesClose"));
+    });
   }
 
   @Test
@@ -280,6 +316,8 @@ class PlanChangesViewTest {
 
     assertTrue(narrower < whole);
     assertTrue(narrowest < narrower);
+    view.bar().fit(1);
+    assertTrue(named(view.bar(), "planChangesClose").isVisible(), "the way out is never left out");
     assertEquals(whole, view.bar().fit(whole).width, "what was left out comes back");
   }
 

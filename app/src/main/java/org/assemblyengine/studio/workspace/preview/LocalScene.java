@@ -30,6 +30,7 @@ import org.assemblyengine.studio.actions.ActionContext;
 import org.assemblyengine.studio.actions.Actions;
 import org.assemblyengine.studio.actions.MenuBars;
 import org.assemblyengine.studio.api.Contributions.SolveStatus;
+import org.assemblyengine.studio.artifacts.SiteArtifacts;
 import org.assemblyengine.studio.lsp.LanguageContext;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.proposal.Annotation;
@@ -301,6 +302,7 @@ public final class LocalScene implements AutoCloseable {
   // selection moves somewhere else.
   private @Nullable String picked;
   private Runnable tilesChanged = () -> {};
+  private Runnable worldDrawn = () -> {};
 
   public void solveStatus(@Nullable SolveStatus next) {
     if (Objects.equals(solveStatus, next)) return;
@@ -666,6 +668,20 @@ public final class LocalScene implements AutoCloseable {
 
   public void onTilesChanged(Runnable listener) {
     tilesChanged = listener;
+  }
+
+  /// Runs each time a scene finishes opening its world.
+  public void onWorldDrawn(Runnable listener) {
+    worldDrawn = listener;
+  }
+
+  /// The digest of the world snapshot the scene has drawn, or nothing while it is still opening one
+  /// or after it failed to.
+  public Optional<String> drawnWorld() {
+    var from = active;
+    if (closed || from == null || from.opening || !from.worldLoaded) return Optional.empty();
+    if (from.failure != null || from.designFailure != null) return Optional.empty();
+    return Optional.ofNullable(SiteArtifacts.digest(from.snapshot));
   }
 
   public void clearArchive() {
@@ -1435,6 +1451,7 @@ public final class LocalScene implements AutoCloseable {
             if (actions != null) MenuBars.dispatch(actions, "camera.go-to");
             else pane.promptGoTo();
           });
+    worldDrawn.run();
   }
 
   private void showLoadOutcome(String title) {

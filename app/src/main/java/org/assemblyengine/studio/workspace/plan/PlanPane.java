@@ -108,6 +108,8 @@ public final class PlanPane extends StudioPanel implements PlanStanding.Evidence
   private final PlanLead lead = new PlanLead();
   private final ResultRow resultRow = new ResultRow();
   private @Nullable WorldChangeResult result;
+  // The plan whose comparison a verified build took off the 3D view, or null.
+  private @Nullable String comparisonLeft;
   private final Prose snapshotLine = Prose.small("", "text-secondary");
   // Said beside the counts, which stay those of the plan: they do not show the undo.
   private final Prose rolledBackLine = Prose.of("", "text-primary");
@@ -377,9 +379,18 @@ public final class PlanPane extends StudioPanel implements PlanStanding.Evidence
     showResult();
   }
 
+  /// Takes the plan whose comparison the 3D view has left after a build, or null for none, so that
+  /// the build's result can offer it again.
+  public void comparisonPutAway(@Nullable String plan) {
+    comparisonLeft = plan;
+    showResult();
+  }
+
   private void showResult() {
-    boolean shown = result != null && !receiptShowing && result.plan().equals(selectedPlan);
-    resultRow.show(shown ? result : null, actions);
+    var last = result;
+    if (last == null || receiptShowing || !last.plan().equals(selectedPlan))
+      resultRow.show(null, false, actions);
+    else resultRow.show(last, last.plan().equals(comparisonLeft), actions);
   }
 
   /// Titles the header for what is on show and whether it is the plan the current design would
@@ -1080,6 +1091,7 @@ public final class PlanPane extends StudioPanel implements PlanStanding.Evidence
   /// The result of the last world command, with its one next step.
   private static final class ResultRow extends StudioPanel {
     private @Nullable WorldChangeResult shown;
+    private boolean offersComparison;
     private int widthHint;
 
     ResultRow() {
@@ -1089,9 +1101,11 @@ public final class PlanPane extends StudioPanel implements PlanStanding.Evidence
       setVisible(false);
     }
 
-    void show(@Nullable WorldChangeResult result, @Nullable ActionContext actions) {
-      if (Objects.equals(result, shown)) return;
+    void show(
+        @Nullable WorldChangeResult result, boolean comparison, @Nullable ActionContext actions) {
+      if (Objects.equals(result, shown) && comparison == offersComparison) return;
       shown = result;
+      offersComparison = comparison;
       removeAll();
       setVisible(result != null);
       if (result != null)
@@ -1102,21 +1116,39 @@ public final class PlanPane extends StudioPanel implements PlanStanding.Evidence
                 "",
                 result.detail(),
                 null,
-                step(result, actions)));
+                steps(result, actions)));
       revalidate();
       repaint();
     }
 
-    private JComponent[] step(WorldChangeResult shown, @Nullable ActionContext actions) {
-      if (shown.action() == null || actions == null) return new JComponent[0];
-      var id = shown.action();
+    private JComponent[] steps(WorldChangeResult shown, @Nullable ActionContext actions) {
+      var buttons = new ArrayList<JComponent>();
+      if (actions == null) return new JComponent[0];
+      var next = shown.action();
       // A result with an action has its label.
-      var button =
-          Buttons.secondary(Objects.requireNonNull(shown.actionLabel()), Buttons.Height.COMPACT);
-      button.setName("selectedPlanResultStep");
+      if (next != null)
+        buttons.add(
+            button(
+                "selectedPlanResultStep",
+                Objects.requireNonNull(shown.actionLabel()),
+                next,
+                actions));
+      if (offersComparison) {
+        var compare =
+            button("selectedPlanComparison", "Show comparison", "scene.toggle-plan", actions);
+        compare.setToolTipText(
+            "Show comparison (" + Actions.get("scene.toggle-plan").keyText() + ")");
+        buttons.add(compare);
+      }
+      return buttons.toArray(JComponent[]::new);
+    }
+
+    private static JButton button(String name, String label, String id, ActionContext actions) {
+      var button = Buttons.secondary(label, Buttons.Height.COMPACT);
+      button.setName(name);
       button.putClientProperty("studio.actionId", id);
       button.addActionListener(event -> MenuBars.dispatch(actions, id));
-      return new JComponent[] {button};
+      return button;
     }
 
     void setWidthHint(int width) {

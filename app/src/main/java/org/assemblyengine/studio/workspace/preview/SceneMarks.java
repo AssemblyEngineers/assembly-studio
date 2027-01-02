@@ -9,6 +9,7 @@ import java.util.function.Consumer;
 import java.util.function.Predicate;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.artifacts.PlanCellFiles;
+import org.assemblyengine.studio.artifacts.SiteArtifacts;
 import org.assemblyengine.studio.findings.Findings;
 import org.assemblyengine.studio.findings.Findings.Finding;
 import org.assemblyengine.studio.view3d.Camera;
@@ -22,6 +23,7 @@ import org.assemblyengine.studio.view3d.View3dPane;
 import org.assemblyengine.studio.view3d.ViewMode;
 import org.assemblyengine.studio.workspace.editor.DiagnosticLocation;
 import org.assemblyengine.studio.workspace.site.SiteScope;
+import org.assemblyengine.studio.workspace.worldchange.OperationFollowThrough;
 import org.jspecify.annotations.Nullable;
 
 /// The plan and finding layers of the 3D view, joined to the rest of the workspace: the plan chosen
@@ -70,7 +72,17 @@ public final class SceneMarks {
   private @Nullable String lastPlan;
   // What a review of a proposal says about the cells it draws, or null.
   private @Nullable String reviewText;
+  // A verified build whose world the scene has yet to draw.
+  private @Nullable Built awaited;
+  // The last verified build whose comparison was left, so that a second check of it leaves a
+  // comparison opened since alone.
+  private @Nullable Built left;
+  // The plan whose comparison a verified build switched off, until the layer is switched again.
+  private @Nullable String putAway;
+  private Consumer<@Nullable String> putAwayChanged = id -> {};
   private boolean closed;
+
+  private record Built(String plan, String world) {}
 
   private static final class PlanLoad {
     final SiteScope scope;
@@ -109,6 +121,12 @@ public final class SceneMarks {
 
   public void onShowPlan(Runnable action) {
     showPlan = action;
+  }
+
+  /// Tells `listener` which plan's comparison a verified build has switched off, or null once the
+  /// layer has been switched again.
+  public void onPutAway(Consumer<@Nullable String> listener) {
+    putAwayChanged = listener;
   }
 
   public @Nullable String findingSourceUnavailable() {
@@ -169,6 +187,11 @@ public final class SceneMarks {
     // A report about the last plan's cells says nothing about this one's.
     if (lastPlan != null && !lastPlan.equals(id)) forgetUnlisted();
     lastPlan = id;
+    // A build switched the layer off for its own plan. Another plan has not been built.
+    if (putAway != null && !putAway.equals(id)) {
+      plan.setVisible(true);
+      putAway(null);
+    }
     var load = new PlanLoad(scope, id, madeFrom, isDrawn(madeFrom));
     planLoad = load;
     plan.load(label(id), () -> read(load));
@@ -237,6 +260,8 @@ public final class SceneMarks {
   /// Shows or hides the plan's cells and the finding markers, as a remembered view has them.
   void restoreLayers(boolean planShown, boolean findingsShown) {
     if (closed) return;
+    awaited = null;
+    putAway(null);
     plan.setVisible(planShown);
     markers.setVisible(findingsShown);
     note();
@@ -247,6 +272,12 @@ public final class SceneMarks {
     return plan.isVisible();
   }
 
+  /// Whether the view to remember has the plan's cells shown. A verified build switching them off
+  /// is not a choice to keep for next time.
+  boolean planRemembered() {
+    return plan.isVisible() || putAway != null;
+  }
+
   /// Whether the finding markers are shown.
   public boolean findingsVisible() {
     return markers.isVisible();
@@ -254,8 +285,42 @@ public final class SceneMarks {
 
   /// Shows or hides the plan's cells.
   public void togglePlan() {
+    awaited = null;
+    putAway(null);
     plan.setVisible(!plan.isVisible());
     note();
+  }
+
+  /// Takes where the check of an Apply or Roll back stands. Only an Apply that checked out ends the
+  /// comparison, and only once the scene draws the world that was checked.
+  public void buildChecked(OperationFollowThrough.State state) {
+    var operation = state.operation();
+    var id = operation.plan();
+    var world = SiteArtifacts.digest(state.snapshot());
+    awaited = null;
+    if (!operation.apply() || state.phase() != OperationFollowThrough.Phase.MATCH) return;
+    if (id == null || world == null) return;
+    var built = new Built(id, world);
+    if (!built.equals(left)) awaited = built;
+  }
+
+  /// The scene has drawn the world snapshot with the digest `world`.
+  public void worldDrawn(String world) {
+    var built = awaited;
+    if (closed || built == null || !built.world().equals(world)) return;
+    awaited = null;
+    var open = planLoad;
+    if (!plan.isVisible() || open == null || !open.id.equals(built.plan())) return;
+    left = built;
+    plan.setVisible(false);
+    putAway(built.plan());
+    note();
+  }
+
+  private void putAway(@Nullable String id) {
+    if (Objects.equals(id, putAway)) return;
+    putAway = id;
+    putAwayChanged.accept(id);
   }
 
   // ---- review ----
