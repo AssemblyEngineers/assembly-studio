@@ -48,8 +48,11 @@ class EngineWorldReviewTest {
 
   @Test
   void aPlanTheEngineSavedInANewWorldCanBeRehearsedAndApplied() throws Exception {
-    var ae = TestEngine.runtime().resolve("ae");
-    assumeTrue(Files.isExecutable(ae), "pinned runtime not present at " + ae);
+    var pinned = TestEngine.runtime().resolve("ae");
+    assumeTrue(Files.isExecutable(pinned), "pinned runtime not present at " + pinned);
+    // Tests that share an engine get a folder of links to the installed one. A review refuses an
+    // engine behind links, so this takes the installed one.
+    var ae = pinned.resolveSibling("lib").toRealPath().resolveSibling("ae");
     var dir = temp.toRealPath();
     var root = newWorld(ae, dir);
     assertFalse(Files.exists(root.resolve(".ae-world/ownership")));
