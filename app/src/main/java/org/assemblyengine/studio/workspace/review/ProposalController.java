@@ -48,7 +48,9 @@ import org.assemblyengine.studio.diff.DiffView;
 import org.assemblyengine.studio.documents.ReviewDraft;
 import org.assemblyengine.studio.documents.WorkspaceEditApplier;
 import org.assemblyengine.studio.findings.Findings.Finding;
+import org.assemblyengine.studio.lsp.FindingPlace;
 import org.assemblyengine.studio.lsp.LanguageServer;
+import org.assemblyengine.studio.lsp.LanguageServer.Diagnostic;
 import org.assemblyengine.studio.proposal.AgentHandoff;
 import org.assemblyengine.studio.proposal.Proposal;
 import org.assemblyengine.studio.proposal.Proposal.FileDecision;
@@ -155,6 +157,8 @@ public final class ProposalController
 
     /// Opens the place of a finding in the editor.
     void openFinding(Finding finding);
+
+    void openRelated(Diagnostic diagnostic, FindingPlace place);
 
     /// The action the run widget runs to solve the selected element, or null when it has none.
     @Nullable String solveAction();
@@ -2486,6 +2490,12 @@ public final class ProposalController
     public void findingActivated(Finding finding) {
       if (displayed.evidenceAvailable())
         reviewNavigation.revealSource(() -> links.openFinding(finding));
+    }
+
+    @Override
+    public void relatedActivated(Diagnostic diagnostic, FindingPlace place) {
+      if (displayed.evidenceAvailable())
+        reviewNavigation.revealSource(() -> links.openRelated(diagnostic, place));
     }
 
     @Override

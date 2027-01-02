@@ -71,6 +71,7 @@ import org.assemblyengine.studio.kits.KitDocument;
 import org.assemblyengine.studio.kits.KitEditor;
 import org.assemblyengine.studio.lifecycle.QuitCoordinator;
 import org.assemblyengine.studio.lsp.DesignState;
+import org.assemblyengine.studio.lsp.FindingPlace;
 import org.assemblyengine.studio.lsp.LanguageContext;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.LanguageServerSession;
@@ -2871,6 +2872,11 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     @Override
     public void openFinding(Findings.Finding finding) {
       if (!disposed && finding.diagnostic() != null) WorkspaceView.this.openFinding(finding);
+    }
+
+    @Override
+    public void openRelated(LanguageServer.Diagnostic diagnostic, FindingPlace place) {
+      if (!disposed) findingNavigation.related(diagnostic, place);
     }
 
     @Override

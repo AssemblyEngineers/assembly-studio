@@ -46,7 +46,7 @@ final class SavedReviewEvidence {
     unsaved = text != SavedText.MATCHES;
     if (unsaved) return withhold(review);
     var compared = checkedCells(review, compile, observed, projectSolves);
-    var findings = observed.inFiles(review);
+    var findings = observed.forReview(review).inFiles();
     if (!observed.stillCurrent(server)) return withhold(review);
     boolean retireAddresses = !observed.sameCheck(published);
     published = observed;

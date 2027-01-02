@@ -295,13 +295,8 @@ public interface LanguageServer extends AutoCloseable {
 
       @Override
       public String toString() {
-        return "Evidence[endLine="
-            + endLine
-            + ", primaryLabel="
-            + primaryLabel
-            + ", related="
-            + related
-            + "]";
+        // Neither the captured buffer nor the text behind any link belongs in a description.
+        return endLine + " " + primaryLabel + " " + related;
       }
     }
 

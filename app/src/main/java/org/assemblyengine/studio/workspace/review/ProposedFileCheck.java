@@ -7,11 +7,13 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import org.assemblyengine.studio.checkpoint.FileChange;
+import org.assemblyengine.studio.contracts.SitePath;
 import org.assemblyengine.studio.findings.Findings;
 import org.assemblyengine.studio.findings.Findings.Finding;
 import org.assemblyengine.studio.lsp.LanguageContext;
@@ -111,15 +113,13 @@ record ProposedFileCheck(
           engine(), changedFiles.size(), solves, stamp == null ? null : unplaced(stamp.context()));
     }
 
-    List<Finding> inFiles(Review review) {
+    ReviewFindings forReview(Review review) {
       var paths =
           review.files().stream()
               .filter(file -> file.kind() != FileChange.Kind.DELETED)
               .map(Review.FileDiff::path)
               .collect(Collectors.toSet());
-      return findings.stream()
-          .filter(f -> f.diagnostic() != null && paths.contains(f.diagnostic().file()))
-          .toList();
+      return reviewFindings(paths, findings);
     }
 
     boolean earlierCells(Optional<ReviewCompile> cells) {
@@ -251,14 +251,36 @@ record ProposedFileCheck(
     return review.withDesign(review.design(), caution, review.after());
   }
 
-  /// How many findings that stop a plan are not in the files the review lists: in design files the
-  /// agent did not change, or of the site as a whole with no place in any file. The agent may have
-  /// caused them all the same: a name it removed in one file is still read in another.
-  static long stoppingElsewhere(List<Finding> all, List<Finding> inChangedFiles) {
-    return all.stream()
-        .filter(Finding::stopsPlan)
-        .filter(finding -> !inChangedFiles.contains(finding))
-        .count();
+  /// A finding can span changed and untouched files. Count it once in the list and record that it
+  /// also affects another file. Only stops outside the list add to the total.
+  record ReviewFindings(List<Finding> inFiles, long outsideOnly, long sharedStopping) {
+    ReviewFindings {
+      inFiles = List.copyOf(inFiles);
+    }
+  }
+
+  static ReviewFindings reviewFindings(Set<String> paths, List<Finding> all) {
+    var inFiles = new ArrayList<Finding>();
+    long outsideOnly = 0;
+    long sharedStopping = 0;
+    for (var finding : all) {
+      var diagnostic = finding.diagnostic();
+      boolean inside = diagnostic != null && paths.contains(diagnostic.file());
+      boolean outside = !inside;
+      if (diagnostic != null) {
+        for (var place : diagnostic.related()) {
+          if (!place.confirmed()) continue;
+          if (paths.contains(SitePath.slashed(place.file()))) inside = true;
+          else outside = true;
+        }
+      }
+      if (inside) inFiles.add(finding);
+      if (outside && finding.stopsPlan()) {
+        if (inside) sharedStopping++;
+        else outsideOnly++;
+      }
+    }
+    return new ReviewFindings(inFiles, outsideOnly, sharedStopping);
   }
 
   /// What the check found in the changed files. A pending solve is a step, not a finding.

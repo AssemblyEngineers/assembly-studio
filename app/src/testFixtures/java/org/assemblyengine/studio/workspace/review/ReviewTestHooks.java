@@ -20,6 +20,7 @@ import org.assemblyengine.studio.checkpoint.CheckpointStore.Restoration;
 import org.assemblyengine.studio.cli.Invocation;
 import org.assemblyengine.studio.diff.DiffView;
 import org.assemblyengine.studio.findings.Findings.Finding;
+import org.assemblyengine.studio.lsp.FindingPlace;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.proposal.AgentHandoff;
 import org.assemblyengine.studio.proposal.Proposal;
@@ -594,6 +595,9 @@ public final class ReviewTestHooks {
 
           @Override
           public void findingActivated(Finding finding) {}
+
+          @Override
+          public void relatedActivated(LanguageServer.Diagnostic diagnostic, FindingPlace place) {}
 
           @Override
           public void viewChosen(ReviewView view) {}
