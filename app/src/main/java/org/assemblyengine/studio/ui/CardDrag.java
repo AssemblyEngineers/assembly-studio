@@ -21,6 +21,7 @@ import org.jspecify.annotations.Nullable;
 /// never moves a window it has since left.
 final class CardDrag extends MouseAdapter {
   private final BiPredicate<Component, Point> grips;
+  private final Runnable firstMove;
   private @Nullable Window window;
   private @Nullable Point pressed;
   private @Nullable Point origin;
@@ -28,8 +29,10 @@ final class CardDrag extends MouseAdapter {
 
   /// @param grips whether a press at a point, in the space of the component that took it, starts a
   ///   drag
-  CardDrag(BiPredicate<Component, Point> grips) {
+  /// @param firstMove runs once, just before a drag moves the window for the first time
+  CardDrag(BiPredicate<Component, Point> grips, Runnable firstMove) {
     this.grips = grips;
+    this.firstMove = firstMove;
   }
 
   /// Whether a drag has moved the window.
@@ -62,7 +65,10 @@ final class CardDrag extends MouseAdapter {
   @Override
   public void mouseDragged(MouseEvent event) {
     if (window == null) return;
-    moved = true;
+    if (!moved) {
+      moved = true;
+      firstMove.run();
+    }
     // mousePressed records both whenever it finds a window.
     var from = Objects.requireNonNull(origin);
     var start = Objects.requireNonNull(pressed);

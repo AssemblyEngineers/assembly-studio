@@ -9,7 +9,10 @@ import java.awt.event.WindowAdapter;
 import java.awt.event.WindowEvent;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Proxy;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.BooleanSupplier;
 import java.util.function.LongConsumer;
 import org.assemblyengine.studio.diagnostics.StudioDiagnostics;
 import org.jspecify.annotations.Nullable;
@@ -22,6 +25,10 @@ import org.jspecify.annotations.Nullable;
 /// event for the click. macOS keeps the order itself once the sheet is a native child of its owner,
 /// which Java offers only through its own window classes. Where those are out of reach, sheets work
 /// as Java leaves them.
+///
+/// macOS also moves a native child along with its owner. A sheet that the person has dragged must
+/// stay where they put it, so the drag unties it. The press that starts the drag was a click Studio
+/// got, so no first click is left to raise the owner.
 final class MacSheetOrder {
   private static final int ABOVE = 1;
   private static final String NATIVE_WINDOW = "sun.lwawt.macosx.CFRetainedResource";
@@ -29,8 +36,10 @@ final class MacSheetOrder {
 
   private MacSheetOrder() {}
 
-  /// Ties `sheet` to `owner` whenever both are on the screen, until `sheet` closes.
-  static void keepInFront(Window owner, Dialog sheet) {
+  /// Ties `sheet` to `owner` whenever both are on the screen, until `sheet` closes or is dragged.
+  ///
+  /// @param dragged whether the person has dragged the sheet
+  static void keepInFront(Window owner, Dialog sheet, BooleanSupplier dragged) {
     if (!SystemInfo.isMacOS) return;
     var frame = frameOf(owner);
     // A minimized window gives up its native children, so they are tied again when it returns.
@@ -38,7 +47,7 @@ final class MacSheetOrder {
         new WindowAdapter() {
           @Override
           public void windowDeiconified(WindowEvent event) {
-            attach(owner, sheet);
+            if (!dragged.getAsBoolean()) attach(owner, sheet);
           }
         };
     if (frame != null) frame.addWindowListener(returned);
@@ -57,6 +66,14 @@ final class MacSheetOrder {
         });
   }
 
+  /// Unties `sheet` from its owner, so that it stays where it is when the owner moves.
+  static void letGo(Dialog sheet) {
+    var owner = sheet.getOwner();
+    if (!SystemInfo.isMacOS || owner == null) return;
+    if (!owner.isShowing() || !sheet.isShowing()) return;
+    call("removeChildWindow", owner, sheet);
+  }
+
   private static @Nullable Frame frameOf(Window window) {
     for (Window at = window; at != null; at = at.getOwner())
       if (at instanceof Frame frame) return frame;
@@ -65,11 +82,18 @@ final class MacSheetOrder {
 
   private static void attach(Window owner, Window sheet) {
     if (!owner.isShowing() || !sheet.isShowing()) return;
+    call("addChildWindow", owner, sheet, ABOVE);
+  }
+
+  /// Calls one of the native window methods that take a parent, a child and maybe an order.
+  private static void call(String name, Window owner, Window sheet, Object... order) {
     try {
-      var add =
+      var types = new ArrayList<Class<?>>(List.of(long.class, long.class));
+      if (order.length > 0) types.add(int.class);
+      var method =
           Class.forName("sun.lwawt.macosx.CWrapper$NSWindow")
-              .getDeclaredMethod("addChildWindow", long.class, long.class, int.class);
-      add.setAccessible(true);
+              .getDeclaredMethod(name, types.toArray(Class<?>[]::new));
+      method.setAccessible(true);
       var parent = nativeWindow(owner);
       var child = nativeWindow(sheet);
       if (parent == null || child == null) return;
@@ -80,7 +104,9 @@ final class MacSheetOrder {
                   child,
                   below -> {
                     try {
-                      add.invoke(null, above, below, ABOVE);
+                      var arguments = new ArrayList<Object>(List.of(above, below));
+                      arguments.addAll(List.of(order));
+                      method.invoke(null, arguments.toArray());
                     } catch (IllegalAccessException | InvocationTargetException failure) {
                       report();
                     }

@@ -3,6 +3,8 @@ package org.assemblyengine.studio.ui;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assumptions.assumeFalse;
 
+import java.awt.Component;
+import java.awt.Container;
 import java.awt.Dialog;
 import java.awt.Frame;
 import java.awt.GraphicsEnvironment;
@@ -69,6 +71,22 @@ class DialogInFrontWindowTest {
       @Override
       Window open(App app) throws Exception {
         var sheet = SHEET.open(app);
+        app.minimizeAndRestore();
+        return sheet;
+      }
+    },
+    SHEET_THE_PERSON_DRAGGED {
+      @Override
+      Window open(App app) throws Exception {
+        var sheet = SHEET.open(app);
+        app.drag(sheet);
+        return sheet;
+      }
+    },
+    SHEET_DRAGGED_BEFORE_ITS_WINDOW_WAS_MINIMIZED {
+      @Override
+      Window open(App app) throws Exception {
+        var sheet = SHEET_THE_PERSON_DRAGGED.open(app);
         app.minimizeAndRestore();
         return sheet;
       }
@@ -174,6 +192,35 @@ class DialogInFrontWindowTest {
       SwingUtilities.invokeAndWait(() -> opened[0] = show.apply(named()));
       await(opened[0]::isFocused, "the dialog to take focus");
       return opened[0];
+    }
+
+    private void drag(Window sheet) throws Exception {
+      var before = new Point[1];
+      var grip = new Point();
+      SwingUtilities.invokeAndWait(() -> {
+        before[0] = sheet.getLocation();
+        var heading = heading(sheet);
+        grip.setLocation(SwingUtilities.convertPoint(heading, 8, heading.getHeight() / 2, sheet));
+      });
+      moveTo(sheet, grip);
+      robot.mousePress(InputEvent.BUTTON1_DOWN_MASK);
+      robot.delay(100);
+      for (int step = 1; step <= 5; step++) {
+        robot.mouseMove(before[0].x + grip.x + 12 * step, before[0].y + grip.y + 8 * step);
+        robot.delay(40);
+      }
+      robot.mouseRelease(InputEvent.BUTTON1_DOWN_MASK);
+      await(() -> !sheet.getLocation().equals(before[0]), "the sheet to follow the drag");
+      robot.delay(300);
+    }
+
+    private static Component heading(Container within) {
+      for (var child : within.getComponents()) {
+        if ("dialogHeading".equals(child.getName())) return child;
+        if (child instanceof Container inner && heading(inner) instanceof Component found)
+          return found;
+      }
+      return null;
     }
 
     private void minimizeAndRestore() throws Exception {

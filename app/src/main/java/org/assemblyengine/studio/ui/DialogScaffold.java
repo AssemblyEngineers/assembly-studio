@@ -597,7 +597,7 @@ public class DialogScaffold extends StudioPanel {
         };
     if (sheet && owner != null) {
       owner.addComponentListener(followOwner);
-      MacSheetOrder.keepInFront(owner, window);
+      MacSheetOrder.keepInFront(owner, window, this::moved);
     }
     // Decorated windows keep their system title bar and native drop shadow.
     window.setFocusTraversalPolicy(
@@ -663,7 +663,8 @@ public class DialogScaffold extends StudioPanel {
   private void frameCard(JDialog window, boolean wanted, boolean sheet) {
     card = wanted && translucencySupported(window);
     setOpaque(!card);
-    drag = card ? new CardDrag(this::draggable) : null;
+    Runnable firstMove = sheet ? () -> MacSheetOrder.letGo(window) : () -> {};
+    drag = card ? new CardDrag(this::draggable, firstMove) : null;
     if (drag != null) {
       drag.handle(this);
       if (heading != null) drag.handle(heading);
