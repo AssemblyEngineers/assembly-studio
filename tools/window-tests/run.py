@@ -11,9 +11,14 @@ settings or caches of the person who runs it.
     tools/window-tests/run.py screenshots -Pscenario=selected
 
 Reports and images come back to build/window-tests, laid out as in the checkout.
+
+Ctrl+C, SIGTERM and the limit of a run (--limit MINUTES) also end what the run started inside the
+machine. A run ended at its limit leaves the threads of its Java processes in
+build/window-tests/thread-dump.txt.
 """
 
 import argparse
+import contextlib
 import fcntl
 import hashlib
 import os
@@ -21,6 +26,7 @@ import pathlib
 import secrets
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
 import tarfile
@@ -43,6 +49,66 @@ OUTPUTS = [
 ]
 JAVA = "$HOME/jdk-25/Contents/Home"
 JAVA_URL = "https://api.adoptium.net/v3/binary/latest/25/ga/mac/aarch64/jdk/hotspot/normal/eclipse"
+# A full set of screenshots takes most of an hour in the machine, and a first run also downloads
+# Gradle and compiles, so this leaves half as much again.
+LIMIT_MINUTES = 90
+# Seconds for the steps of ending a run, so that a machine that stopped answering cannot hold the
+# lock for ever.
+DUMP_TIMEOUT = 60
+END_TIMEOUT = 30
+# Copies of this script in other checkouts take one lock, in the temporary folder that they are run
+# with: the user's own, which TMPDIR does not move when asked for by this number
+# (_CS_DARWIN_USER_TEMP_DIR), or /private/tmp.
+OLD_LOCK_FOLDERS = [pathlib.Path(os.confstr(65537)), pathlib.Path("/private/tmp")]
+# Marks what this run starts in the machine, so that it can be ended without touching anything else.
+RUN = secrets.token_hex(16)
+
+
+class Stopped(BaseException):
+    """A signal asked the run to end."""
+
+    def __init__(self, signum):
+        super().__init__(signum)
+        self.signum = signum
+
+
+class PastLimit(BaseException):
+    """The run took longer than its limit."""
+
+
+class Stops:
+    """Turns the first signal, or the limit's alarm, into an exception. Later ones are only noted,
+    so that none of them leaves the ending of the run half done."""
+
+    def __init__(self):
+        self.held = False
+        self.signum = None
+
+    def __call__(self, signum, frame):
+        if signum != signal.SIGALRM:
+            self.signum = signum
+        if self.held:
+            if signum != signal.SIGALRM:
+                # print() is not safe here: the signal may have arrived inside another print().
+                with contextlib.suppress(OSError):
+                    os.write(2, b"Ending the run in the test machine first. Please wait.\n")
+            return
+        self.held = True
+        raise PastLimit if signum == signal.SIGALRM else Stopped(signum)
+
+    def hold(self):
+        """Called before a run is ended. From then on only the timeouts of each step apply."""
+        self.held = True
+        signal.setitimer(signal.ITIMER_REAL, 0)
+
+
+stops = Stops()
+
+
+def say(message):
+    """Prints while a run is being ended. A closed terminal or pipe must not stop the ending."""
+    with contextlib.suppress(OSError):
+        print(message, flush=True)
 
 
 def tart(*arguments, **options):
@@ -51,8 +117,15 @@ def tart(*arguments, **options):
     return subprocess.run(["tart", *arguments], env=environment, **options)
 
 
-def guest(script, **options):
+def shell(script, **options):
     return tart("exec", "-i", MACHINE, "/bin/zsh", "-c", "set -e\n" + script, **options)
+
+
+def guest(script, **options):
+    """Runs a script as part of this run. What it starts inherits the variable. ps does not show the
+    environment of the shell itself, so the shell carries the mark as an argument too."""
+    mark = f": studio-window-run={RUN} ;\nexport STUDIO_WINDOW_RUN={RUN}\n"
+    return shell(mark + script, **options)
 
 
 def exists():
@@ -89,8 +162,12 @@ def start():
         return None
     for attempt in range(2):
         process = boot()
-        if shows_windows():
-            return process
+        try:
+            if shows_windows():
+                return process
+        except (Stopped, PastLimit):
+            stop(process)
+            raise
         stop(process)
         if attempt == 0:
             print("The test machine started without a working screen. Restarting it.", flush=True)
@@ -109,13 +186,17 @@ def boot():
             start_new_session=True,
         )
     deadline = time.monotonic() + 240
-    while time.monotonic() < deadline:
-        if process.poll() is not None:
-            sys.exit(f"The test machine stopped while starting:\n{log.read_text()}")
-        # The agent runs in the logged-in session, so an answer means there is a desktop too.
-        if answers():
-            return process
-        time.sleep(2)
+    try:
+        while time.monotonic() < deadline:
+            if process.poll() is not None:
+                sys.exit(f"The test machine stopped while starting:\n{log.read_text()}")
+            # The agent runs in the logged-in session, so an answer means there is a desktop too.
+            if answers():
+                return process
+            time.sleep(2)
+    except (Stopped, PastLimit):
+        stop(process)
+        raise
     stop(process)
     sys.exit("The test machine did not answer within 4 minutes.")
 
@@ -123,14 +204,19 @@ def boot():
 def stop(process):
     # Tart's own stop can cut the machine off before macOS has written its files, which loses what
     # the run installed or built. The image lets its user shut down without a password.
-    tart(
-        "exec", MACHINE, "/bin/sh", "-c", "sync; sudo -n /sbin/shutdown -h now", capture_output=True
-    )
+    # A session of its own keeps a second Ctrl+C in the terminal away from these commands.
+    options = {"capture_output": True, "start_new_session": True}
+    with contextlib.suppress(subprocess.TimeoutExpired):
+        tart(
+            "exec", MACHINE, "/bin/sh", "-c", "sync; sudo -n /sbin/shutdown -h now",
+            timeout=END_TIMEOUT, **options,
+        )
     try:
         process.wait(90)
     except subprocess.TimeoutExpired:
-        print("The test machine did not shut down by itself. Stopping it.", flush=True)
-        tart("stop", MACHINE, capture_output=True)
+        say("The test machine did not shut down by itself. Stopping it.")
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            tart("stop", MACHINE, timeout=2 * END_TIMEOUT, **options)
         process.wait(60)
 
 
@@ -159,6 +245,8 @@ def setup():
             check=True,
         )
     finally:
+        stops.hold()
+        end_run()
         if process:
             stop(process)
     print("The test machine is ready.")
@@ -262,10 +350,14 @@ def send_folder(source, name):
         guest(f"rm -rf {name}; mkdir -p {name}; tar xf - -C {name}", stdin=archive, check=True)
 
 
-def fetch(folder):
+def clear_results():
     if RESULTS.exists():
         shutil.rmtree(RESULTS)
     RESULTS.mkdir(parents=True)
+
+
+def fetch(folder):
+    clear_results()
     outputs = " ".join(shlex.quote(name) for name in OUTPUTS)
     with tempfile.TemporaryFile() as archive:
         guest(
@@ -284,11 +376,26 @@ def fetch(folder):
             tar.extractall(RESULTS, filter="data")
 
 
+# Picks the processes of one run out of `ps -axEww -o pid= -o ppid= -o stat= -o command=`, which
+# shows the environment after the command. `seen` holds the processes found earlier, so that one
+# which lost its parent is still followed.
 RUN_PROCESSES = r'''
+BEGIN { split(seen, earlier, " "); for (i in earlier) was[earlier[i]] = 1 }
 {
-  if ($2 !~ /(^|\/)java$/) next
+  # A zombie has ended. The idle daemons stay for the next run, whichever run started them.
+  if ($3 ~ /^Z/) next
+  if ($0 ~ /org[.]gradle[.]launcher[.]daemon[.]bootstrap[.]GradleDaemon/) next
+  if ($0 ~ /org[.]jetbrains[.]kotlin[.]daemon[.]KotlinCompileDaemon/) next
+  if ($0 ~ /GradleWorkerMain .?Gradle Worker Daemon/) next
+  listed[++count] = $1
+  parent[$1] = $2
+  if ($1 in was) ours[$1] = 1
+  shell = $4 ~ /(^|\/)zsh$/
+  java = $4 ~ /(^|\/)java$/
   wrapper = worker = client = child = 0
-  for (i = 2; i <= NF; ++i) {
+  for (i = 4; i <= NF; ++i) {
+    if ($i == "STUDIO_WINDOW_RUN=" token) ours[$1] = 1
+    if (shell && $i == "studio-window-run=" token) ours[$1] = 1
     if ($i == "-jar" && $(i+1) ~ /(^|\/)gradle-wrapper[.]jar$/) wrapper = 1
     if ($i == "worker.org.gradle.process.internal.worker.GradleWorkerMain" ||
         $i == "org.assemblyengine.studio.capture.WorkspaceCapture" ||
@@ -296,41 +403,137 @@ RUN_PROCESSES = r'''
     if ($i == "-PstudioWindowRun=" token) client = 1
     if ($i == "-Dstudio.windowRun=" token) child = 1
   }
-  if ((wrapper && client) || (worker && child)) print $1
+  if (java && ((wrapper && client) || (worker && child))) ours[$1] = 1
+}
+END {
+  # And whatever those started, whether or not it kept a mark.
+  do {
+    more = 0
+    for (pid in parent) if (!(pid in ours) && (parent[pid] in ours)) { ours[pid] = 1; more = 1 }
+  } while (more)
+  for (i = 1; i <= count; ++i) if (listed[i] in ours) print listed[i]
 }
 '''
 
 
-def interrupt_run(token):
-    """Signal only the wrapper and worker JVMs carrying this run's unique argument."""
-    guest(
-        f"""
-        targets() {{
-          /bin/ps -axww -o pid= -o command= | /usr/bin/awk -v token={shlex.quote(token)} '
-{RUN_PROCESSES}'
-        }}
-        for pid in $(targets); do kill -TERM "$pid" 2>/dev/null || true; done
-        sleep 2
-        for pid in $(targets); do kill -KILL "$pid" 2>/dev/null || true; done
-        """,
-        stdin=subprocess.DEVNULL,
-        timeout=15,
-        check=True,
+def among_processes(script):
+    # A script in the machine that can ask `ours` for the processes of this run. Its shell is not
+    # marked, so it never finds itself.
+    return f'''
+set -o pipefail
+seen=
+ours() {{
+  /bin/ps -axEww -o pid= -o ppid= -o stat= -o command= |
+    /usr/bin/awk -v token={RUN} -v seen="$seen" '{RUN_PROCESSES}'
+}}
+{script}'''
+
+
+def end_run():
+    """Ends what this run started in the machine. Says so if that could not be done."""
+    script = '''
+for how in TERM TERM KILL KILL KILL; do
+  found=($(ours))
+  (( $#found )) || break
+  seen="$seen $found"
+  kill -$how $found 2>/dev/null || true
+  sleep 1
+done
+left=($(ours))
+if (( $#left )); then
+  /bin/ps -ww -o pid= -o command= -p ${(j:,:)left} | cut -c1-200
+  exit 3
+fi
+ended=(${(u)=seen})
+echo $#ended
+'''
+    try:
+        reply = shell(
+            among_processes(script),
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=END_TIMEOUT,
+            start_new_session=True,
+        )
+    except subprocess.TimeoutExpired:
+        problem = f"The test machine did not answer within {END_TIMEOUT} seconds."
+    else:
+        if reply.returncode == 0:
+            if reply.stdout.strip() != "0":
+                say("Ended what this run still had running in the test machine.")
+            return
+        if reply.returncode == 3:
+            problem = f"These processes of this run would not end:\n{reply.stdout.rstrip()}"
+        else:
+            problem = f"The test machine could not be asked: {reply.stderr.strip()}"
+    say(
+        f"{problem}\n"
+        "The Gradle client or test processes of this run may still be running in the machine.\n"
+        f"Look with: tart exec {MACHINE} /bin/ps -axEww -o pid= -o command= | grep {RUN}"
     )
 
 
-def run(tasks):
+def save_dump(path):
+    """Writes the threads of this run's Java processes to `path`. Returns whether it has the threads
+    of at least one process and of every one that was asked."""
+    script = f'''
+pids=($(ours))
+dumped=
+failed=0
+for pid in $pids; do
+  if [[ $(/bin/ps -o comm= -p $pid) == *java ]]; then
+    /bin/ps -ww -o pid= -o command= -p $pid | cut -c1-200
+    "{JAVA}/bin/jstack" -l $pid 2>&1 || {{ echo "No thread dump of process $pid."; failed=1 }}
+    dumped=yes
+  fi
+done
+[[ -n $dumped ]] || {{ echo "This run had no Java process."; failed=1 }}
+exit $failed
+'''
+    with path.open("wb") as output:
+        try:
+            reply = shell(
+                among_processes(script),
+                stdin=subprocess.DEVNULL,
+                stdout=output,
+                stderr=output,
+                timeout=DUMP_TIMEOUT,
+                start_new_session=True,
+            )
+        except subprocess.TimeoutExpired:
+            return False
+    return reply.returncode == 0
+
+
+def report_past_limit(limit, started):
+    passed = f"The run passed its limit of {limit:g} minutes (--limit MINUTES) and is being ended."
+    if not started:
+        say(f"{passed} The test machine was not ready, so there is no thread dump.")
+        return
+    # Nothing of an earlier run may lie beside the dump and pass for this one's.
+    clear_results()
+    path = RESULTS / "thread-dump.txt"
+    complete = save_dump(path)
+    what = "The thread dump is in" if complete else "The thread dump is incomplete. See"
+    say(f"{passed} {what} {path.relative_to(ROOT)}.")
+
+
+def run(tasks, limit):
     if not exists():
         sys.exit("There is no test machine yet. Create it with tools/window-tests/run.py --setup")
     # Each checkout or worktree has a folder of its own in the machine.
     folder = "studio-" + hashlib.sha256(str(ROOT).encode()).hexdigest()[:12]
-    process = start()
+    process = None
+    started = ended = False
+    signal.setitimer(signal.ITIMER_REAL, limit * 60)
     try:
+        process = start()
+        started = True
         send(folder)
         variables = send_inputs(folder)
         exports = "\n".join(f'export {key}="$HOME/{name}"' for key, name in variables.items())
         outputs = " ".join(shlex.quote(name) for name in OUTPUTS)
-        token = secrets.token_hex(16)
         script = f"""
             cd {folder}/tree
             # An image or report from an earlier run must not pass for one of this run.
@@ -339,19 +542,55 @@ def run(tasks):
             {exports}
             # The machine has no graphics hardware, so the 3D view is drawn by the processor.
             export STUDIO_SOFTWARE_OPENGL=1
-            ./gradlew -PstudioWindowRun={token} {shlex.join(tasks)}
+            ./gradlew -PstudioWindowRun={RUN} {shlex.join(tasks)}
             """
-        try:
-            result = guest(script, stdin=subprocess.DEVNULL).returncode
-        except KeyboardInterrupt:
-            interrupt_run(token)
-            raise
+        result = guest(script, stdin=subprocess.DEVNULL).returncode
+        # A tart exec that broke off leaves the tests running, and they would still be writing.
+        end_run()
+        ended = True
         fetch(folder)
+    except PastLimit:
+        report_past_limit(limit, started)
+        return 124
     finally:
+        stops.hold()
+        if started and not ended:
+            end_run()
         if process:
             stop(process)
     print(f"Reports and images: {RESULTS.relative_to(ROOT)}")
     return result
+
+
+def lock_paths():
+    folders = [pathlib.Path.home() / "Library/Caches", *OLD_LOCK_FOLDERS]
+    return [folder / f"{MACHINE}.lock" for folder in folders]
+
+
+@contextlib.contextmanager
+def machine_lock():
+    """Two runs in one machine would take the keyboard focus from each other. TMPDIR does not move
+    the first lock. The others are there for older copies of this script, which take only one of
+    them. Every run takes all in this order, so that no two runs can each hold one and wait for the
+    other."""
+    held = []
+    waiting = False
+    try:
+        for path in lock_paths():
+            path.parent.mkdir(parents=True, exist_ok=True)
+            lock = open(path, "w")
+            held.append(lock)
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                if not waiting:
+                    print("Waiting for another run in the test machine.", flush=True)
+                    waiting = True
+                fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
+    finally:
+        for lock in held:
+            lock.close()
 
 
 def main():
@@ -359,19 +598,33 @@ def main():
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
     parser.add_argument("--setup", action="store_true", help="create the test machine")
+    parser.add_argument(
+        "--limit",
+        type=float,
+        default=LIMIT_MINUTES,
+        metavar="MINUTES",
+        help="end a run that has had the machine for longer (default: %(default)s)",
+    )
     options, tasks = parser.parse_known_args()
+    if not options.limit > 0:
+        parser.error("--limit needs a number of minutes above 0")
     if shutil.which("tart") is None:
         sys.exit("This needs Tart: brew install cirruslabs/cli/tart")
-    # Two runs in one machine would take the keyboard focus from each other.
-    with open(pathlib.Path(tempfile.gettempdir()) / f"{MACHINE}.lock", "w") as lock:
-        try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            print("Waiting for another run in the test machine.", flush=True)
-            fcntl.flock(lock, fcntl.LOCK_EX)
-        if options.setup:
-            return setup()
-        return run(tasks or [":app:shellScreenshots"])
+    signal.signal(signal.SIGALRM, stops)
+    for signum in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+        # One that the caller ignores, as nohup does, stays ignored.
+        if signal.getsignal(signum) != signal.SIG_IGN:
+            signal.signal(signum, stops)
+    try:
+        with machine_lock():
+            if options.setup:
+                result = setup()
+            else:
+                result = run(tasks or [":app:shellScreenshots"], options.limit)
+    except Stopped as stopped:
+        return 128 + stopped.signum
+    # A signal that arrived while a finished run was being ended still counts.
+    return 128 + stops.signum if stops.signum else result
 
 
 if __name__ == "__main__":
