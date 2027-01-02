@@ -37,18 +37,21 @@ jobs:
           cache: gradle
       # These releases generate site.ae fixtures for the legacy and conversion tests.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        id: earthworks
         with:
           repository: AssemblyEngineers/assembly-earthworks
           ref: b5261c85d10b668be15f75c50d8b364873f68121
           path: assembly-earthworks
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        id: infrastructure
         with:
           repository: AssemblyEngineers/assembly-urban-infrastructure
           ref: 2f9892563c6e4d1a6a29624b3710e78030bf858c
           path: assembly-urban-infrastructure
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        id: installer
         with:
           repository: AssemblyEngineers/assembly-studio
           ref: '7300f7974394fc252f6b57dd9d38bf5e4415302c'
@@ -63,7 +66,7 @@ jobs:
             ~/.config/assembly-studio/test-runtimes
             assembly-earthworks/build/fixture
             assembly-urban-infrastructure/build/fixture
-          key: headless-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('assembly-studio/tools/engine-runtime/*', 'assembly-earthworks/gradle/engine-runtime.json', 'assembly-urban-infrastructure/gradle/engine-runtime.json') }}
+          key: headless-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.earthworks.outputs.commit }}-${{ steps.infrastructure.outputs.commit }}-${{ steps.installer.outputs.commit }}-${{ hashFiles('assembly-studio/tools/engine-runtime/*') }}
       - name: Build the pinned Engines and the two sites
         if: steps.inputs.outputs.cache-hit != 'true'
         shell: bash
@@ -106,12 +109,16 @@ jobs:
         env:
           PART: ${{ matrix.part }}
           AE_WORLD_TESTS: 'true'
+          AE_EARTHWORKS_FIXTURE: ${{ github.workspace }}/assembly-earthworks/build/fixture
+          AE_URBAN_INFRASTRUCTURE_FIXTURE: ${{ github.workspace }}/assembly-urban-infrastructure/build/fixture
         run: |
           set -euo pipefail
           test -x "$HOME/.config/assembly-studio/runtimes/$(cat tools/engine-runtime/runtime-revision)/ae"
           test -x "$HOME/.config/assembly-studio/test-runtimes/$(cat tools/engine-runtime/old-site-revision)/ae"
-          test -f ../assembly-earthworks/build/fixture/site.ae
-          test -f ../assembly-urban-infrastructure/build/fixture/site.ae
+          for fixture in "$AE_EARTHWORKS_FIXTURE" "$AE_URBAN_INFRASTRUCTURE_FIXTURE"; do
+            test -f "$fixture/site.ae"
+            test -f "$fixture/ae.lock"
+          done
           ./gradlew :app:test -PtestPart="$PART/3" -PrealTerrain=absent -PtestForks=4 --max-workers=4
   directory-identity:
     name: Directory identity (${{ matrix.os }})
