@@ -89,6 +89,7 @@ public final class RepairLocation {
   }
 
   private static boolean matches(String text, SourceRange range, String literal) {
+    if (range.endLine() != range.line()) return false;
     int offset = range.offsetIn(text);
     return offset >= 0
         && range.end() - range.start() == literal.length()

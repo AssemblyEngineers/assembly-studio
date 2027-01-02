@@ -191,6 +191,12 @@ public final class AllFindings {
   private @Nullable Finding selected;
   private Consumer<@Nullable Finding> selection = f -> {};
   private Consumer<Finding> showInView = f -> {};
+  private @Nullable FindingNavigation navigation;
+
+  public void navigation(FindingNavigation navigation) {
+    this.navigation = navigation;
+  }
+
   private Consumer<List<Finding>> shown = f -> {};
   private Runnable reviewChanged = () -> {};
   private BooleanSupplier comparingFixes = () -> false;
@@ -930,6 +936,21 @@ public final class AllFindings {
       if (!FindingCopy.unlistedBlock(finding.diagnostic())
           && !message.text().contains(finding.message())) panel.toggleDetails();
       column = Ui.column(StudioTheme.px("space-6"), panel);
+      var diagnostic = finding.diagnostic();
+      var jumps = navigation;
+      if (jumps != null && diagnostic != null) {
+        if (!diagnostic.primaryLabel().isBlank())
+          column.add(Prose.small(diagnostic.primaryLabel(), "text-secondary"));
+        for (var link : diagnostic.related()) {
+          addAction(
+              "finding.go-to-source",
+              link.label(),
+              () -> {
+                popover.dismiss();
+                jumps.related(diagnostic, link);
+              });
+        }
+      }
       var earlier = content.row().earlierNote();
       if (earlier != null) {
         var note = Prose.small(earlier, "text-secondary");

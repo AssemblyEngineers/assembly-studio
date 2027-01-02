@@ -214,7 +214,12 @@ public final class JobClient {
   /// @param reason a text from the solver
   /// @param box the cells it concerns
   /// @param subject the design address supplied by the solver, if any
-  public record Stop(String reason, Span box, Optional<Jobs.Subject> subject) {
+  public record Stop(
+      String reason, Span box, Optional<Jobs.Subject> subject, Optional<StopPlace> place) {
+    public Stop(String reason, Span box, Optional<Jobs.Subject> subject) {
+      this(reason, box, subject, Optional.empty());
+    }
+
     public Stop(String reason, Span box) {
       this(reason, box, Optional.empty());
     }
@@ -311,6 +316,9 @@ public final class JobClient {
       var object = Json.object(json);
       var report = Wire.object(json, "report");
       var stops = Wire.array(report, "stops").stream().map(Stop::of).toList();
+      var outcome = Outcome.valueOf(Wire.string(json, "outcome").toUpperCase(Locale.ROOT));
+      if (!standalone && outcome == Outcome.STOPPED)
+        stops = StopPlace.attach(stops, object.get("stopPlaces"));
       var edit =
           object.get("edit") == null
               ? Optional.<WorkspaceEdit>empty()
@@ -320,7 +328,7 @@ public final class JobClient {
       var guarded = edit.isPresent() && checkGuard(job, edit.get(), files);
       return new Result(
           job,
-          Outcome.valueOf(Wire.string(json, "outcome").toUpperCase(Locale.ROOT)),
+          outcome,
           files,
           new Report(Wire.string(report, "summary"), stops),
           edit,

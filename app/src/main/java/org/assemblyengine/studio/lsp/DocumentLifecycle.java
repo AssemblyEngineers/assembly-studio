@@ -329,9 +329,10 @@ final class DocumentLifecycle {
 
   private static boolean typedOver(Diagnostic finding, String before, List<TextSpan> ranges) {
     if (!finding.positioned()) return false;
-    int start = Diagnostic.sourceOffset(before, finding.line(), finding.start(), finding.end());
+    if (finding.evidence().source() != null) return true;
+    int start = finding.primaryRange().offsetIn(before);
     if (start < 0) return false;
-    int end = start + finding.end() - finding.start();
+    int end = finding.primaryRange().endOffsetIn(before);
     for (var range : ranges) if (start <= range.end() && end >= range.start()) return true;
     return false;
   }

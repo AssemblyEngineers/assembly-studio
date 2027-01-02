@@ -6,8 +6,10 @@ import java.io.IOException;
 import java.net.URI;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.FileSystemNotFoundException;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -41,21 +43,74 @@ final class DiagnosticDecoder {
   ///
   /// @throws IllegalArgumentException when a finding is malformed
   List<Diagnostic> decode(Publication publication, URI document, @Nullable Object raw) {
+    return decode(publication, document, raw, Map.of());
+  }
+
+  List<Diagnostic> decode(
+      Publication publication, URI document, @Nullable Object raw, Map<Path, Buffer> buffers) {
     var entries = Json.array(Objects.requireNonNull(raw, "Missing member"));
+    var texts = new HashMap<Path, String>();
     var repairText =
-        entries.stream().anyMatch(RepairLocation::advertised) ? repairText(publication) : null;
+        entries.stream().anyMatch(DiagnosticDecoder::needsSource) ? repairText(publication) : null;
+    if (repairText != null) texts.put(publication.file(), repairText);
     var path = SitePath.slashed(publication.file());
     var findings = new ArrayList<Diagnostic>();
-    for (Object item : entries)
-      findings.add(
-          decode(
-              path,
-              publication.open(),
-              document,
-              repairText,
-              assembly,
-              Json.object(Objects.requireNonNull(item, "Missing member"))));
+    for (Object item : entries) {
+      var d = Json.object(Objects.requireNonNull(item, "Missing member"));
+      var links = repairText == null ? List.<FindingPlace>of() : related(d, buffers, texts);
+      findings.add(decode(path, publication.open(), document, repairText, assembly, d, links));
+    }
     return findings;
+  }
+
+  private static boolean needsSource(@Nullable Object item) {
+    if (!(item instanceof Map<?, ?> entry)) return false;
+    if (entry.get("relatedInformation") instanceof List<?> links && !links.isEmpty()) return true;
+    var range = primaryRange(entry.get("range"));
+    return range.line() != range.endLine();
+  }
+
+  private List<FindingPlace> related(
+      Map<String, @Nullable Object> d, Map<Path, Buffer> buffers, Map<Path, String> texts) {
+    if (!(d.get("relatedInformation") instanceof List<?> links)) return List.of();
+    var places = new ArrayList<FindingPlace>();
+    for (var item : links) {
+      if (!(item instanceof Map<?, ?> entry)
+          || !(entry.get("message") instanceof String label)
+          || label.isBlank()
+          || !(entry.get("location") instanceof Map<?, ?> location)
+          || !(location.get("uri") instanceof String uri)) continue;
+      try {
+        var file = relatedFile(uri);
+        if (file == null) continue;
+        var range = primaryRange(location.get("range"));
+        var text = texts.get(file);
+        if (text == null) {
+          var buffer = buffers.get(file);
+          text = buffer == null ? readRepairText(site, file) : editorRepairText(buffer.text());
+          if (text == null) continue;
+          texts.put(file, text);
+        }
+        if (range.offsetIn(text) >= 0) places.add(new FindingPlace(file, range, label, text));
+      } catch (IllegalArgumentException
+          | NullPointerException
+          | FileSystemNotFoundException invalid) {
+        // Optional evidence can be missing or unusable without losing the finding.
+      }
+    }
+    return places;
+  }
+
+  private @Nullable Path relatedFile(String uri) {
+    var absolute = Path.of(URI.create(uri));
+    if (!absolute.isAbsolute()
+        || !absolute.startsWith(site)
+        || !absolute.normalize().equals(absolute)) return null;
+    var file = site.relativize(absolute);
+    if (file.toString().contains("\\")
+        || !DesignFiles.isDesign(site, file)
+        || assembly != null && !file.startsWith(assembly)) return null;
+    return file;
   }
 
   /// The text a repair location is checked against: the open buffer, else the saved file.
@@ -93,20 +148,31 @@ final class DiagnosticDecoder {
       @Nullable String repairText,
       @Nullable Path assembly,
       Map<String, @Nullable Object> d) {
+    return decode(path, source, document, repairText, assembly, d, List.of());
+  }
+
+  private static Diagnostic decode(
+      String path,
+      @Nullable Buffer source,
+      URI document,
+      @Nullable String repairText,
+      @Nullable Path assembly,
+      Map<String, @Nullable Object> d,
+      List<FindingPlace> links) {
     var primary = primaryRange(d.get("range"));
     var data =
         d.get("data") instanceof Map<?, ?> ? Json.object(d.get("data")) : Map.<String, Object>of();
-    int severity = integer(d.get("severity"));
-    if ((severity != 1
-            && severity != 2
-            && (severity != 3 || !"pending".equals(data.get("standing"))))
-        || !(d.get("code") instanceof String code)
-        || !(d.get("message") instanceof String message))
+    int severity = severity(d, data);
+    if (!(d.get("code") instanceof String code) || !(d.get("message") instanceof String message))
       throw new IllegalArgumentException("Invalid diagnostic");
-    boolean positioned =
-        data.containsKey("line")
-            ? data.get("line") != null
-            : primary.line() != 0 || primary.start() != 0 || primary.end() != 0;
+    var label = data.get("primaryLabel") instanceof String value ? value : "";
+    boolean positioned = positioned(primary, data, label);
+    var repair =
+        positioned && (assembly == null || DesignFiles.acceptsElements(Path.of(path), assembly))
+            ? RepairLocation.checked(document, d, primary, repairText, assembly)
+            : null;
+    if (repair != null) links = List.of();
+    if (repairText != null && primary.offsetIn(repairText) < 0) links = List.of();
     return new Diagnostic(
         path,
         primary.line(),
@@ -124,9 +190,26 @@ final class DiagnosticDecoder {
         positioned,
         str(data.get("standing")),
         choiceSource(source, data, primary),
-        positioned && (assembly == null || DesignFiles.acceptsElements(Path.of(path), assembly))
-            ? RepairLocation.checked(document, d, primary, repairText, assembly)
-            : null);
+        repair,
+        new Diagnostic.Evidence(
+            primary.endLine(),
+            label,
+            links,
+            links.isEmpty() && primary.line() == primary.endLine() ? null : repairText));
+  }
+
+  private static boolean positioned(
+      Diagnostic.SourceRange range, Map<String, @Nullable Object> data, String label) {
+    if (!label.isBlank() || range.endLine() != range.line()) return true;
+    if (data.containsKey("line")) return data.get("line") != null;
+    return range.line() != 0 || range.start() != 0 || range.end() != 0;
+  }
+
+  private static int severity(Map<String, @Nullable Object> d, Map<String, @Nullable Object> data) {
+    int severity = integer(d.get("severity"));
+    if (severity == 1 || severity == 2 || severity == 3 && "pending".equals(data.get("standing")))
+      return severity;
+    throw new IllegalArgumentException("Invalid diagnostic");
   }
 
   private static Diagnostic.SourceRange primaryRange(@Nullable Object value) {
@@ -137,14 +220,16 @@ final class DiagnosticDecoder {
     int column = integer(start.get("character"));
     int endLine = integer(end.get("line"));
     int endColumn = integer(end.get("character"));
-    if (line < 0 || column < 0 || endLine != line || endColumn < column)
-      throw new IllegalArgumentException("Invalid diagnostic range");
-    return new Diagnostic.SourceRange(line, column, endColumn);
+    var result = new Diagnostic.SourceRange(line, column, endLine, endColumn);
+    if (!result.ordered()) throw new IllegalArgumentException("Invalid diagnostic range");
+    return result;
   }
 
   private static Diagnostic.@Nullable ChoiceSource choiceSource(
       @Nullable Buffer source, Map<String, @Nullable Object> data, Diagnostic.SourceRange range) {
-    if (source == null || !"unsupported_choice".equals(data.get("cause"))) return null;
+    if (source == null
+        || range.line() != range.endLine()
+        || !"unsupported_choice".equals(data.get("cause"))) return null;
     var text = source.text();
     int from = Diagnostic.sourceOffset(text, range.line(), range.start(), range.end());
     int length = range.end() - range.start();

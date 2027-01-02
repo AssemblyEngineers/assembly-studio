@@ -21,8 +21,10 @@ import javax.swing.JPopupMenu;
 import javax.swing.text.BadLocationException;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.LanguageServer.Diagnostic;
+import org.assemblyengine.studio.lsp.SolveStanding;
 import org.assemblyengine.studio.lsp.TakenText;
 import org.assemblyengine.studio.theme.StudioTheme;
+import org.assemblyengine.studio.ui.Html;
 import org.fife.ui.autocomplete.AutoCompletion;
 import org.fife.ui.autocomplete.AutoCompletionEvent;
 import org.fife.ui.autocomplete.DescWindowVisibility;
@@ -503,8 +505,9 @@ public final class AeEditor {
     var diagnostics = server().diagnostics();
     var text = repairText(diagnostics);
     for (var diagnostic : diagnostics) {
-      if (!org.assemblyengine.studio.lsp.SolveStanding.sourceError(diagnostic)
-          || !isInThisFile(diagnostic)) {
+      if (!SolveStanding.sourceError(diagnostic)
+          || !isInThisFile(diagnostic)
+          || text != null && !diagnostic.matchesSource(text)) {
         continue;
       }
 
@@ -648,6 +651,8 @@ public final class AeEditor {
   private @Nullable String repairText(List<Diagnostic> diagnostics) {
     int length = area.getDocument().getLength();
     for (var diagnostic : diagnostics) {
+      if (!diagnostic.related().isEmpty() || diagnostic.endLine() != diagnostic.line())
+        return area.getText();
       var repair = diagnostic.repairLocation();
       if (repair != null && repair.sourceLength() == length && isInThisFile(diagnostic))
         return area.getText();
@@ -711,12 +716,29 @@ public final class AeEditor {
 
       for (var diagnostic : diagnostics) {
         // The server can report a line the editor's text has not caught up to yet.
-        if (!isInThisFile(diagnostic)
-            || org.assemblyengine.studio.lsp.SolveStanding.of(diagnostic).needed()) {
+        if (SolveStanding.of(diagnostic).needed()) continue;
+        for (var link : diagnostic.related()) {
+          if (!file.equals(link.file()) || text == null || !link.matches(text)) continue;
+          var range = link.range();
+          int start = range.offsetIn(text);
+          var mark =
+              new DefaultParserNotice(
+                  this, link.label(), range.line(), start, range.endOffsetIn(text) - start);
+          mark.setLevel(ParserNotice.Level.INFO);
+          mark.setColor(StudioTheme.color("text-secondary"));
+          mark.setToolTipText(Html.literal(link.label()));
+          result.addNotice(mark);
+        }
+        if (!isInThisFile(diagnostic) || text != null && !diagnostic.matchesSource(text)) continue;
+        var range = diagnostic.displayRange(text);
+        if (range.endLine() != range.line()) {
+          if (text == null) continue;
+          int start = range.offsetIn(text);
+          if (start >= 0)
+            result.addNotice(
+                notice(diagnostic, range.line(), start, range.endOffsetIn(text) - start));
           continue;
         }
-
-        var range = diagnostic.displayRange(text);
         int line = range.line();
         if (line < 0 || line >= root.getElementCount()) continue;
         var row = root.getElement(line);

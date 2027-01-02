@@ -401,8 +401,8 @@ class JobClientTest {
     var listed =
         Json.parse(
             "{\"jobs\":[],\"surveys\":[{\"component\":\"fixture.gate\",\"name\":\"ridge\","
-                + "\"settings\":[{\"name\":\"width\",\"type\":\"INTEGER\",\"presence\":\"required\","
-                + "\"words\":null,\"label\":\"Ridge width\",\"minimum\":1,\"maximum\":9},"
+                + "\"settings\":[{\"name\":\"width\",\"type\":\"INTEGER\",\"presence\":\"required\",\"words\":null,\"label\":\"Ridge"
+                + " width\",\"minimum\":1,\"maximum\":9},"
                 + "{\"name\":\"edge\",\"type\":\"CHOICE\",\"presence\":\"optional\","
                 + "\"words\":[\"open\",\"closed\"]}]}]}");
     var client = new JobClient(StubChannel.answering(listed));
@@ -413,6 +413,35 @@ class JobClientTest {
             new JobClient.Setting(
                 "edge", "CHOICE", false, List.of("open", "closed"), "edge", null, null)),
         get(client.offered()).surveys().getFirst().settings());
+  }
+
+  @Test
+  void stopPlacesUseTheReportIndexAndExactCapturedBytes() throws Exception {
+    var source = "\uFEFF😀a\r\nbc";
+    var hash = StopPlace.hash(source);
+    var reply =
+        Json.parse(
+            """
+            {"job":"%s","outcome":"stopped","files":[],"edit":null,
+             "report":{"summary":"Stopped","stops":[
+               {"reason":"Other","box":{"min":[0,0,0],"max":[1,1,1]}},
+               {"reason":"Too wide","box":{"min":[0,0,0],"max":[1,1,1]},
+                "subject":{"element":"sample","member":"rows","row":1,"field":"width"}}]},
+             "stopPlaces":[{"index":1,"path":"piece.ae","start":[1,3],"end":[2,2],"hash":"%s"}]}
+            """
+                .formatted(JOB, hash));
+    var stops = get(new JobClient(StubChannel.answering(reply)).result(JOB)).report().stops();
+    assertTrue(stops.getFirst().place().isEmpty());
+    var stop = stops.getLast();
+    assertEquals("Too wide", stop.reason());
+    var place = stop.place().orElseThrow();
+    var range = place.checked(source).orElseThrow();
+    assertEquals("a\r\nb", source.substring(range.offsetIn(source), range.endOffsetIn(source)));
+    assertTrue(place.checked(source.replace("\r\n", "\n")).isEmpty());
+    assertTrue(place.checked(source.substring(1)).isEmpty());
+    var unsafe = Json.object(reply);
+    Json.object(Json.array(unsafe.get("stopPlaces")).getFirst()).put("path", "../outside.ae");
+    assertTrue(JobClient.Result.of(unsafe).report().stops().getLast().place().isEmpty());
   }
 
   @Test

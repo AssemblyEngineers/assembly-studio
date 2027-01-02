@@ -5,6 +5,7 @@ import java.io.InputStream;
 import java.io.UncheckedIOException;
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -43,6 +44,7 @@ public final class ContractSchema {
           "properties",
           "required",
           "dependentRequired",
+          "dependentSchemas",
           "additionalProperties",
           "propertyNames",
           "minProperties",
@@ -109,7 +111,7 @@ public final class ContractSchema {
       if (!ANNOTATIONS.contains(keyword) && !ASSERTIONS.contains(keyword))
         throw new IllegalStateException(file + " uses the unsupported keyword " + keyword);
       switch (keyword) {
-        case "properties", "$defs" ->
+        case "properties", "dependentSchemas", "$defs" ->
             Json.object(Objects.requireNonNull(value)).values().forEach(s -> vet(file, s));
         case "prefixItems", "allOf", "anyOf", "oneOf" ->
             Json.array(Objects.requireNonNull(value)).forEach(s -> vet(file, s));
@@ -129,6 +131,13 @@ public final class ContractSchema {
 
   /// Terminal findings share the solve contract, including nested root findings.
   public static void validateFindingExplanation(@Nullable Object value) {
+    // A saved finding can predate the primary place. Keep every other member subject to the
+    // pinned schema, including nested edits and links.
+    if (value instanceof Map<?, ?> old && !old.containsKey("primary")) {
+      var explanation = new HashMap<>(Json.object(old));
+      explanation.put("primary", null);
+      value = explanation;
+    }
     named("solve-events").validate(value, "explanation");
   }
 
@@ -233,6 +242,14 @@ public final class ContractSchema {
       Map<String, @Nullable Object> rules, Map<String, @Nullable Object> object, String at) {
     String shapeFailure = checkObjectShape(rules, object, at);
     if (shapeFailure != null) return shapeFailure;
+    // A dependent schema checks the whole object, not just the triggering member.
+    if (rules.get("dependentSchemas") instanceof Map<?, ?> dependencies) {
+      for (var dependency : dependencies.entrySet()) {
+        if (!object.containsKey(dependency.getKey())) continue;
+        String failure = check(dependency.getValue(), object, at);
+        if (failure != null) return failure;
+      }
+    }
     var properties =
         rules.get("properties") instanceof Map<?, ?> declared ? Json.object(declared) : null;
     for (var member : object.entrySet()) {

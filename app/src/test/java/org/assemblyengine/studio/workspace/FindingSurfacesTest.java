@@ -38,6 +38,7 @@ import org.assemblyengine.studio.artifacts.SiteArtifacts;
 import org.assemblyengine.studio.cli.MutationRuns;
 import org.assemblyengine.studio.demo.DemoSiteFixture;
 import org.assemblyengine.studio.findings.Findings;
+import org.assemblyengine.studio.lsp.FindingPlace;
 import org.assemblyengine.studio.lsp.LanguageContext;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.LanguageServer.Diagnostic;
@@ -72,6 +73,66 @@ class FindingSurfacesTest {
       "`@` cannot appear here after `4`: the language expects a value: an integer, a string in"
           + " double quotes, a list `[...]` or a record `{...}`.\nRemove or replace `@`.";
   @TempDir Path root;
+
+  @ParameterizedTest
+  @EnumSource(Theme.class)
+  void relatedMarkOpensTheOneFindingAndLinksBackToItsExactRange(Theme theme) throws Exception {
+    try (var surface = new Surface(theme, "", false)) {
+      surface.await(() -> Path.of("piece.ae").equals(surface.editor.selectedEditor().file()));
+      var editor = surface.editor.selectedEditor();
+      var text = surface.editor.currentText();
+      var link =
+          new FindingPlace(
+              Path.of("piece.ae"), new Diagnostic.SourceRange(0, 0, 10), "Also named sample", text);
+      var first =
+          new Diagnostic(
+              "site.ae",
+              0,
+              5,
+              9,
+              1,
+              "AE2005",
+              null,
+              null,
+              "Repeated name",
+              null,
+              "",
+              "",
+              null,
+              true,
+              null,
+              null,
+              null,
+              new Diagnostic.Evidence(0, "First name", List.of(link), "site test {}\n"));
+      surface.language.diagnostics = List.of(first);
+      surface.language.fire();
+      surface.await(() ->
+          editor.hasFindingAt(0)
+              && FindingsTestHooks.live(surface.view.allFindings()).stream()
+                  .anyMatch(f -> first.equals(f.diagnostic())));
+      SwingUtilities.invokeAndWait(() -> {
+        assertTrue(FindingCount.item(surface.language.server, null).getText().contains("1 error"));
+        editor.openFindingAt(0);
+      });
+      surface.await(() ->
+          surface.editor.selectedEditor().file().equals(Path.of("site.ae"))
+              && surface.editor.selectedEditor().cardOpen());
+      SwingUtilities.invokeAndWait(() -> {
+        var linkButton = named(surface.editor.selectedEditor().area(), "findingRelatedSource");
+        var button = assertInstanceOf(AbstractButton.class, linkButton);
+        assertEquals("Also named sample", button.getText());
+        button.doClick();
+      });
+      surface.await(() -> surface.editor.selectedEditor() == editor);
+      SwingUtilities.invokeAndWait(() -> {
+        assertEquals(0, editor.area().getCaretPosition());
+        assertEquals(text.substring(0, 10), editor.area().getSelectedText());
+      });
+      surface.language.diagnostics = List.of();
+      surface.language.fire();
+      surface.await(() -> !editor.hasFindingAt(0));
+    }
+  }
 
   @ParameterizedTest
   @EnumSource(Theme.class)

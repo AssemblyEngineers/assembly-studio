@@ -52,8 +52,12 @@ class EngineFindingTest {
         """;
     finding.put("explanation", Json.parse(explanation));
     assertEquals("m", EngineFinding.parse(finding).message());
+    var current = explanation.replace("\"related\"", "\"primary\":null,\"related\"");
+    finding.put("explanation", Json.parse(current));
+    assertEquals("m", EngineFinding.parse(finding).message());
     for (var invalid :
         List.of(
+            current.replace("\"primary\":null", "\"primary\":{}"),
             "null",
             "[]",
             "{}",

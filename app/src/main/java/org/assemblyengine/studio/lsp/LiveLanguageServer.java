@@ -1254,9 +1254,15 @@ public final class LiveLanguageServer implements LanguageServer {
 
   private boolean parseAndPublishDiagnostics(
       Path file, @Nullable Integer version, URI document, @Nullable Object raw, long epoch) {
-    var publication = diagnosticPublication(file, version, epoch);
-    if (publication == null) return false;
-    return publishDiagnostics(epoch, publication, decoder.decode(publication, document, raw));
+    Publication publication;
+    Map<Path, DocumentLifecycle.Buffer> buffers;
+    synchronized (this) {
+      publication = diagnosticPublication(file, version, epoch);
+      if (publication == null) return false;
+      buffers = documents.openBuffers();
+    }
+    return publishDiagnostics(
+        epoch, publication, decoder.decode(publication, document, raw, buffers));
   }
 
   private synchronized @Nullable Publication diagnosticPublication(

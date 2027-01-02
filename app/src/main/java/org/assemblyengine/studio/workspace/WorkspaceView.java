@@ -60,6 +60,7 @@ import org.assemblyengine.studio.cli.FetchSnapshot;
 import org.assemblyengine.studio.cli.MutationReview;
 import org.assemblyengine.studio.cli.MutationRuns;
 import org.assemblyengine.studio.cli.RenderBatch;
+import org.assemblyengine.studio.contracts.DesignFiles;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.demo.RecordedSite;
 import org.assemblyengine.studio.documents.WorkspaceEditApplier;
@@ -179,6 +180,7 @@ import org.assemblyengine.studio.workspace.findings.InlineFindings;
 import org.assemblyengine.studio.workspace.inspector.DesignMessages;
 import org.assemblyengine.studio.workspace.inspector.ElementInspector;
 import org.assemblyengine.studio.workspace.inspector.ElementKits;
+import org.assemblyengine.studio.workspace.inspector.ReportedStop;
 import org.assemblyengine.studio.workspace.inspector.SiteDataFiles;
 import org.assemblyengine.studio.workspace.plan.ArtifactBrowser;
 import org.assemblyengine.studio.workspace.plan.CommandTargetCapture;
@@ -677,7 +679,12 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
             selection,
             this::returnToDesign,
             this::actionWindow);
-    return new FindingNavigation(this::openFindingSource, lsp, findings, this::workPlace, arrival);
+    var navigation =
+        new FindingNavigation(this::openFindingSource, lsp, findings, this::workPlace, arrival);
+    inline.navigation(navigation);
+    findings.navigation(navigation);
+    messages.onStopSource(this::goToStopSource);
+    return navigation;
   }
 
   /// A finding in a kit goes to the grid when the kit reads, and every other to its source.
@@ -2542,6 +2549,18 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   // The parts built before the finding navigator take these, so they reach it once it exists.
   private void openFinding(Findings.Finding finding) {
     findingNavigation.open(finding);
+  }
+
+  private void goToStopSource(ReportedStop stop) {
+    var place = stop.value().place().orElse(null);
+    var subject = stop.value().subject().orElse(null);
+    if (place == null || subject == null || stop.earlierDesign()) return;
+    var assembly = site.world().map(world -> Path.of(world.assembly().name())).orElse(null);
+    if (!DesignFiles.acceptsElements(place.file(), assembly)
+        || !DesignFiles.isDesign(site.root(), place.file())) return;
+    findingNavigation.checked(
+        DiagnosticLocation.from(place),
+        () -> extensions.stopsFor(subject.element()).contains(stop));
   }
 
   private void goToFindingSource(Findings.Finding finding) {

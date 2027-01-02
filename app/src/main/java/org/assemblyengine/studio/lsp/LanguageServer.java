@@ -10,6 +10,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.function.Consumer;
 import java.util.function.ObjLongConsumer;
 import org.assemblyengine.studio.contracts.FindingCells;
+import org.assemblyengine.studio.contracts.SourceLines;
 import org.jspecify.annotations.Nullable;
 
 /// Studio's language-service model for recorded and live services.
@@ -284,7 +285,81 @@ public interface LanguageServer extends AutoCloseable {
       boolean positioned,
       @Nullable String standing,
       @Nullable ChoiceSource choiceSource,
-      @Nullable RepairLocation repairLocation) {
+      @Nullable RepairLocation repairLocation,
+      Evidence evidence) {
+    public record Evidence(
+        int endLine, String primaryLabel, List<FindingPlace> related, @Nullable String source) {
+      public Evidence {
+        related = List.copyOf(related);
+      }
+
+      @Override
+      public String toString() {
+        return "Evidence[endLine="
+            + endLine
+            + ", primaryLabel="
+            + primaryLabel
+            + ", related="
+            + related
+            + "]";
+      }
+    }
+
+    public int endLine() {
+      return evidence.endLine();
+    }
+
+    public String primaryLabel() {
+      return evidence.primaryLabel();
+    }
+
+    public List<FindingPlace> related() {
+      return evidence.related();
+    }
+
+    public boolean matchesSource(String text) {
+      return evidence.source() == null || evidence.source().equals(text);
+    }
+
+    public Diagnostic(
+        String file,
+        int line,
+        int start,
+        int end,
+        int severity,
+        String code,
+        @Nullable String name,
+        @Nullable String cause,
+        String message,
+        FindingCells cells,
+        String step,
+        String fixTitle,
+        @Nullable String namedPart,
+        boolean positioned,
+        @Nullable String standing,
+        @Nullable ChoiceSource choiceSource,
+        @Nullable RepairLocation repairLocation) {
+      this(
+          file,
+          line,
+          start,
+          end,
+          severity,
+          code,
+          name,
+          cause,
+          message,
+          cells,
+          step,
+          fixTitle,
+          namedPart,
+          positioned,
+          standing,
+          choiceSource,
+          repairLocation,
+          new Evidence(line, "", List.of(), null));
+    }
+
     public Diagnostic {
       if (cells == null) cells = FindingCells.none();
       step = step == null ? "" : step;
@@ -294,28 +369,34 @@ public interface LanguageServer extends AutoCloseable {
     /// The offending source token from the open document version that reported it.
     public record ChoiceSource(String literal, int version) {}
 
-    /// A single-line range in zero-based UTF-16 coordinates, with an exclusive end.
-    public record SourceRange(int line, int start, int end) {
-      /// The start offset, or -1 when the range falls outside the text or splits a surrogate pair.
-      public int offsetIn(String text) {
-        int offset = sourceOffset(text, line, start, end);
-        if (offset < 0
-            || splitsSurrogate(text, offset)
-            || splitsSurrogate(text, offset + (end - start))) return -1;
-        return offset;
+    /// A range in zero-based UTF-16 coordinates, with an exclusive end.
+    public record SourceRange(int line, int start, int endLine, int end) {
+      public SourceRange(int line, int start, int end) {
+        this(line, start, line, end);
       }
 
-      private static boolean splitsSurrogate(String text, int offset) {
-        return offset > 0
-            && offset < text.length()
-            && Character.isHighSurrogate(text.charAt(offset - 1))
-            && Character.isLowSurrogate(text.charAt(offset));
+      public boolean ordered() {
+        return line >= 0
+            && start >= 0
+            && end >= 0
+            && (endLine > line || endLine == line && end >= start);
+      }
+
+      public int endOffsetIn(String text) {
+        return SourceLines.offset(text, endLine, end);
+      }
+
+      /// The start offset, or -1 when the range falls outside the text or splits a surrogate pair.
+      public int offsetIn(String text) {
+        if (!ordered()) return -1;
+        int offset = SourceLines.offset(text, line, start);
+        return offset >= 0 && endOffsetIn(text) >= offset ? offset : -1;
       }
     }
 
     /// The Engine finding's range, used when matching and requesting code actions.
     public SourceRange primaryRange() {
-      return new SourceRange(line, start, end);
+      return new SourceRange(line, start, endLine(), end);
     }
 
     /// The range to show beside the finding when no editor buffer is being consulted.
