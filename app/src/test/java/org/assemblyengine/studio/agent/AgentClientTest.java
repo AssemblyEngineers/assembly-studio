@@ -732,6 +732,129 @@ class AgentClientTest {
     }
   }
 
+  private static Map<String, Object> modes() {
+    return Map.of(
+        "id",
+        "mode",
+        "name",
+        "Mode",
+        "category",
+        "mode",
+        "type",
+        "select",
+        "currentValue",
+        "default",
+        "options",
+        List.of(
+            Map.of("value", "default", "name", "Manual"), Map.of("value", "auto", "name", "Auto")));
+  }
+
+  private static List<String> values(List<AgentProtocol.ConfigOption> options) {
+    return options.getFirst().choices().stream().map(AgentProtocol.ConfigChoice::value).toList();
+  }
+
+  /// The values of the mode offered by the session, by the reply to a choice and by an update, in
+  /// that order, of an agent that calls itself `name` and lists `auto` in all three.
+  private List<List<String>> modesOffered(String name) throws Exception {
+    var children = new ChildProcesses(ChildProcesses.Waits.DEFAULT);
+    var changed =
+        Map.of("sessionUpdate", "config_option_update", "configOptions", List.of(modes()));
+    var script =
+        miniAnswering(
+            Map.of("protocolVersion", 1, "agentInfo", Map.of("name", name, "version", "1")),
+            withOptions(modes()),
+            expect(
+                3,
+                "session/set_config_option",
+                Map.of("sessionId", "s", "configId", "mode", "value", "default")),
+            Map.of(
+                "send",
+                Map.of(
+                    "jsonrpc",
+                    "2.0",
+                    "method",
+                    "session/update",
+                    "params",
+                    Map.of("sessionId", "s", "update", changed))),
+            reply(3, Map.of("configOptions", List.of(modes()))));
+    try (var client =
+        start(
+            script,
+            children,
+            request -> CompletableFuture.completedFuture(PermissionDecision.cancel()),
+            new AtomicReference<>())) {
+      client.initialize().get(5, TimeUnit.SECONDS);
+      var updates = new LinkedBlockingQueue<Update>();
+      client.subscribe(updates::add);
+      var session = client.newSession().get(5, TimeUnit.SECONDS);
+      var after = client.setConfigOption(session, "mode", "default").get(5, TimeUnit.SECONDS);
+      var update =
+          assertInstanceOf(AgentProtocol.ConfigUpdate.class, updates.poll(5, TimeUnit.SECONDS));
+      return List.of(values(session.options()), values(after), values(update.options()));
+    } finally {
+      children.stopAll();
+    }
+  }
+
+  @Test
+  void theClaudeAdapterIsNotOfferedTheAutoModeThatThePolicyTurnsOff() throws Exception {
+    var manual = List.of("default");
+    assertEquals(
+        List.of(manual, manual, manual), modesOffered("@agentclientprotocol/claude-agent-acp"));
+  }
+
+  @Test
+  void anotherAgentKeepsItsOwnAutoMode() throws Exception {
+    var both = List.of("default", "auto");
+    assertEquals(List.of(both, both, both), modesOffered("another-agent"));
+  }
+
+  @Test
+  void aRefusedChoiceIsLoggedWithTheAgentsReasonUnlessItCouldNameAFile() throws Exception {
+    var children = new ChildProcesses(ChildProcesses.Waits.DEFAULT);
+    var script =
+        miniOpening(
+            withOptions(THINKING),
+            expect(
+                3,
+                "session/set_config_option",
+                Map.of("sessionId", "s", "configId", "thinking", "value", "max")),
+            thrown(3, "Cannot set the level to max: turned off by settings"),
+            expect(
+                4,
+                "session/set_config_option",
+                Map.of("sessionId", "s", "configId", "thinking", "value", "high")),
+            thrown(4, "Cannot read /made-up/folder/settings.json"));
+    try (var client =
+        start(
+            script,
+            children,
+            request -> CompletableFuture.completedFuture(PermissionDecision.cancel()),
+            new AtomicReference<>())) {
+      client.initialize().get(5, TimeUnit.SECONDS);
+      var session = client.newSession().get(5, TimeUnit.SECONDS);
+      var log = new CapturedLog();
+      for (var value : List.of("max", "high")) {
+        var reply = client.setConfigOption(session, "thinking", value);
+        assertThrows(ExecutionException.class, () -> reply.get(5, TimeUnit.SECONDS));
+      }
+
+      log.await(
+          "The agent refused to set thinking to max (code -32603), reason: Cannot set the level to"
+              + " max: turned off by settings");
+      log.await("The agent refused to set thinking to high (code -32603), reason: [not logged]");
+      assertFalse(log.text().contains("made-up"), log.text());
+    } finally {
+      children.stopAll();
+    }
+  }
+
+  private static Map<String, Object> thrown(int id, String details) {
+    var error =
+        Map.of("code", -32603, "message", "Internal error", "data", Map.of("details", details));
+    return Map.of("send", Map.of("jsonrpc", "2.0", "id", id, "error", error));
+  }
+
   @Test
   void aConfigOptionUpdateReachesListenersForTheCurrentSessionOnly() throws Exception {
     var children = new ChildProcesses(ChildProcesses.Waits.DEFAULT);
@@ -935,6 +1058,14 @@ class AgentClientTest {
   @SafeVarargs
   private final Path miniOpening(Map<String, Object> opened, Map<String, Object>... tail)
       throws Exception {
+    return miniAnswering(Map.of("protocolVersion", 1), opened, tail);
+  }
+
+  /// A script whose initialize answer is `initialized` and session/new answer is `opened`.
+  @SafeVarargs
+  private final Path miniAnswering(
+      Map<String, Object> initialized, Map<String, Object> opened, Map<String, Object>... tail)
+      throws Exception {
     var lines = new java.util.ArrayList<String>();
     lines.add(
         Json.encode(
@@ -953,7 +1084,7 @@ class AgentClientTest {
                     "clientInfo",
                     Map.of(
                         "name", "assembly-studio", "title", "Assembly Studio", "version", "1")))));
-    lines.add(Json.encode(reply(1, Map.of("protocolVersion", 1))));
+    lines.add(Json.encode(reply(1, initialized)));
     lines.add(Json.encode(expect(2, "session/new", sessionNew())));
     lines.add(Json.encode(reply(2, opened)));
     for (var entry : tail) lines.add(Json.encode(entry));

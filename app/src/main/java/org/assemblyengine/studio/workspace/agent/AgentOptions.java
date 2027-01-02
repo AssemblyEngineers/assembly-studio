@@ -22,9 +22,9 @@ import org.jspecify.annotations.Nullable;
 /// The options the agent advertises for the open session, as the pane shows them: its model, its
 /// thinking level and its mode.
 ///
-/// A change is shown at once and sent to the agent. If the agent refuses it, the old value comes
-/// back with a line that says so. What the agent answers for a session that has since ended is
-/// ignored. Owned by the event thread.
+/// A change is shown at once and sent to the agent. If the agent refuses it, the value the agent
+/// has in force comes back with a line that says why. What the agent answers for a session that has
+/// since ended is ignored. Owned by the event thread.
 final class AgentOptions {
   private static final String MODE = "mode";
   private final Supplier<@Nullable StudioPreferences> preferences;
@@ -39,6 +39,9 @@ final class AgentOptions {
   private final Map<String, String> taken = new HashMap<>();
   // Options whose newest choice the agent has not answered yet.
   private final Set<String> waiting = new HashSet<>();
+  // The value the agent last said each option has. What is shown runs ahead of it while a choice
+  // is on its way, so a refused choice goes back to this and not to what was shown before it.
+  private final Map<String, String> inForce = new HashMap<>();
   private @Nullable AgentClient client;
   private @Nullable Session session;
   private String agent = "";
@@ -97,6 +100,8 @@ final class AgentOptions {
     latest.clear();
     taken.clear();
     waiting.clear();
+    inForce.clear();
+    confirm(options);
     problem.accept("");
     changed.run();
     var saved = preferences.get();
@@ -118,6 +123,7 @@ final class AgentOptions {
     latest.clear();
     taken.clear();
     waiting.clear();
+    inForce.clear();
     problem.accept("");
     changed.run();
   }
@@ -176,6 +182,7 @@ final class AgentOptions {
   /// of it. Showing the update's value would put back the value the builder just changed.
   void replace(List<ConfigOption> updated) {
     updates++;
+    confirm(updated);
     var shown = new ArrayList<ConfigOption>(updated.size());
     for (var option : updated) {
       var asked = pending(option.id()) ? find(option.id()) : Optional.<ConfigOption>empty();
@@ -207,6 +214,10 @@ final class AgentOptions {
                   ? " after you answered its request."
                   : " on its own. Studio didn’t ask for this change."));
     }
+  }
+
+  private void confirm(List<ConfigOption> said) {
+    for (var option : said) inForce.put(option.id(), option.currentValue());
   }
 
   private boolean pending(String id) {
@@ -298,9 +309,14 @@ final class AgentOptions {
         if (change.updates() == updates) {
           // A reply without a failure lists the options; one that does not is a failure.
           options = List.copyOf(Objects.requireNonNull(all));
+          confirm(options);
           changed.run();
-        } else if (newest && all != null) {
-          find(all, option.id()).ifPresent(reply -> show(option.id(), reply.currentValue()));
+        } else if (all != null) {
+          find(all, option.id())
+              .ifPresent(reply -> {
+                inForce.put(option.id(), reply.currentValue());
+                if (newest) show(option.id(), reply.currentValue());
+              });
         }
       }
       var saved = preferences.get();
@@ -310,12 +326,15 @@ final class AgentOptions {
     }
     // A newer choice for the same option is the one to show, whatever became of this one.
     if (!newest) return;
-    show(option.id(), option.currentValue());
+    show(option.id(), inForce.getOrDefault(option.id(), option.currentValue()));
     problem.accept(
         "Studio couldn’t change "
             + (option.name().isBlank() ? AgentSaid.code(option.id()) : option.name().code())
             + ": "
             + why(failure));
+    // An update taken while the choice was on its way may have moved off a value Studio chose
+    // earlier, which only now comes on show.
+    sayOverrides();
   }
 
   /// The agent answered a choice without an error. Its reply lists every option as it then stood,
@@ -354,9 +373,8 @@ final class AgentOptions {
         failure instanceof java.util.concurrent.CompletionException && failure.getCause() != null
             ? failure.getCause()
             : failure;
-    if (cause instanceof Refusal refusal && refusal.getMessage() != null)
-      return AgentSaid.of(refusal.getMessage()).codeLine(120);
-    return "the agent did not accept it.";
+    var reason = cause instanceof Refusal refusal ? refusal.reason() : Optional.<AgentSaid>empty();
+    return reason.map(said -> said.codeLine(120)).orElse("the agent did not accept it.");
   }
 
   private void show(String id, String value) {

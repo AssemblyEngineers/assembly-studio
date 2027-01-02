@@ -217,6 +217,79 @@ class AgentOptionsTest {
     assertEquals(List.of(), preferences.agentChoices(KEY, "thinking"), "a refusal is not kept");
   }
 
+  private static Map<String, Object> refusal(int id, Map<String, Object> error) {
+    return Map.of("send", Map.of("jsonrpc", "2.0", "id", id, "error", error));
+  }
+
+  /// An adapter that throws answers with the stock message of the error code and puts what it threw
+  /// in `details`.
+  private static Map<String, Object> thrown(int id, String details) {
+    return refusal(
+        id,
+        Map.of("code", -32603, "message", "Internal error", "data", Map.of("details", details)));
+  }
+
+  @Test
+  void aRefusedModeSaysTheAgentsReasonAndGoesBackToTheModeInForce() throws Exception {
+    open(
+        Map.of("sessionId", "s", "configOptions", all("medium", "default").get("configOptions")),
+        List.of(set(4, "mode", "plan"), thrown(4, "Plan mode is turned off by settings")));
+    SwingUtilities.invokeAndWait(() -> options.choose("mode", "plan"));
+    await(() -> problems.stream().anyMatch(line -> !line.isEmpty()));
+    SwingUtilities.invokeAndWait(() -> {
+      assertEquals("default", options.find("mode").orElseThrow().currentValue());
+      assertEquals(
+          "Studio couldn’t change Mode: Plan mode is turned off by settings", problems.getLast());
+    });
+  }
+
+  @Test
+  void aStockErrorMessageAloneIsNotGivenAsTheReason() throws Exception {
+    open(
+        Map.of("sessionId", "s", "configOptions", all("medium", "default").get("configOptions")),
+        List.of(
+            set(4, "mode", "plan"),
+            refusal(4, Map.of("code", -32603, "message", "Internal error"))));
+    SwingUtilities.invokeAndWait(() -> options.choose("mode", "plan"));
+    await(() -> problems.stream().anyMatch(line -> !line.isEmpty()));
+    SwingUtilities.invokeAndWait(() ->
+        assertEquals(
+            "Studio couldn’t change Mode: the agent did not accept it.", problems.getLast()));
+  }
+
+  /// The second choice is made while the first is still shown, and neither was ever in force.
+  @Test
+  void twoRefusalsInARowGoBackToTheAgentsValueAndNotToTheFirstChoice() throws Exception {
+    open(
+        Map.of("sessionId", "s", "configOptions", all("medium", "default").get("configOptions")),
+        List.of(
+            set(4, "thinking", "high"),
+            set(5, "thinking", "off"),
+            thrown(4, "Not now"),
+            thrown(5, "Not now")));
+    SwingUtilities.invokeAndWait(() -> {
+      options.choose("thinking", "high");
+      options.choose("thinking", "off");
+    });
+    await(() -> problems.stream().anyMatch(line -> !line.isEmpty()));
+    SwingUtilities.invokeAndWait(
+        () -> assertEquals("medium", options.find("thinking").orElseThrow().currentValue()));
+  }
+
+  @Test
+  void aRefusalGoesBackToWhatAnUpdateSaidWhileTheChoiceWasOnItsWay() throws Exception {
+    open(
+        Map.of("sessionId", "s", "configOptions", all("medium", "default").get("configOptions")),
+        List.of(set(4, "thinking", "high"), thrown(4, "Not now")));
+    SwingUtilities.invokeAndWait(() -> {
+      options.choose("thinking", "high");
+      options.replace(AgentProtocol.configOptions(all("off", "default").get("configOptions")));
+    });
+    await(() -> problems.stream().anyMatch(line -> !line.isEmpty()));
+    SwingUtilities.invokeAndWait(
+        () -> assertEquals("off", options.find("thinking").orElseThrow().currentValue()));
+  }
+
   @Test
   void anUpdateFromTheAgentReplacesWhatIsShown() throws Exception {
     open(
