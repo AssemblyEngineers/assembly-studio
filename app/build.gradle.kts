@@ -1,3 +1,4 @@
+import org.gradle.api.tasks.testing.logging.TestExceptionFormat
 import org.gradle.process.CommandLineArgumentProvider
 import org.gradle.testing.jacoco.plugins.JacocoTaskExtension
 import java.io.BufferedInputStream
@@ -603,7 +604,10 @@ fun Test.selectPart(value: String) {
     require(part != null && count != null && part <= count) {
         "Expected -PtestPart=number/count with 1 <= number <= count, got '$value'."
     }
-    testLogging { events("skipped", "failed") }
+    testLogging {
+        events("skipped", "failed")
+        exceptionFormat = TestExceptionFormat.FULL
+    }
     doFirst {
         val sizes = sortedMapOf<String, Long>()
         testClassesDirs.asFileTree.matching { include("**/*.class") }.visit {
